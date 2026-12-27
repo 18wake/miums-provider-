@@ -570,6 +570,12 @@ public final class FeedNormalizer {
         int remainMeters = src.optInt("remainDistance", src.optInt("route_remain_dist", -1));
         int remainSeconds = src.optInt("remainTime", src.optInt("route_remain_time", -1));
         int progress = src.has("progress") && !src.isNull("progress") ? clampPercent(src.optInt("progress", -1)) : -1;
+        String iconB64 = optStr(src, "navigationIcon");
+        boolean iconChanged = src.optBoolean("isNavigationIconChanged", !iconB64.isEmpty());
+        String distCombined = distanceText.isEmpty() ? "" : (distanceText + distanceUnit);
+        String effectiveTitle = !mainTitle.isEmpty()
+                ? mainTitle
+                : firstNonEmpty(joinNonEmpty(" ", distCombined, operation), subTitle);
 
         JSONObject payload = new JSONObject();
         try {
@@ -577,7 +583,7 @@ public final class FeedNormalizer {
             putIfNotEmpty(payload, "intentVersion", optStr(root, "intentVersion"));
             putIfNotEmpty(payload, "serviceId", serviceId);
             putIfNotEmpty(payload, "brandName", brandName);
-            putIfNotEmpty(payload, "title", mainTitle);
+            putIfNotEmpty(payload, "title", effectiveTitle);
             putIfNotEmpty(payload, "mainTitle", mainTitle);
             putIfNotEmpty(payload, "subTitle", subTitle);
             putIfNotEmpty(payload, "roadName", subTitle);
@@ -588,6 +594,7 @@ public final class FeedNormalizer {
             payload.put("remainMeters", remainMeters);
             payload.put("remainSeconds", remainSeconds);
             payload.put("progress", progress);
+            payload.put("isNavigationIconChanged", iconChanged);
             putIfNotEmpty(payload, "navMode", isTransit ? "transit" : "drive");
             putIfNotEmpty(payload, "deeplink", optStr(src, "deeplink"));
             JSONObject action = root.optJSONObject("intentAction");
@@ -598,7 +605,6 @@ public final class FeedNormalizer {
         }
 
         Map<String, FeedEnvelope.AssetRef> assetRefs = new LinkedHashMap<>();
-        String iconB64 = optStr(src, "navigationIcon");
         if (!iconB64.isEmpty() && assets != null) {
             byte[] decoded = decodeBase64Image(iconB64);
             if (decoded != null && decoded.length > 0) {

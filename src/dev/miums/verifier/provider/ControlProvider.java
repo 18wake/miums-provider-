@@ -135,7 +135,7 @@ public final class ControlProvider extends ContentProvider {
         if (METHOD_PING.equals(safeMethod)) {
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
-            out.putString("version", "0.3.0");
+            out.putString("version", "0.3.1");
             return out;
         }
         if (METHOD_REPORT_EVENT.equals(safeMethod)) {

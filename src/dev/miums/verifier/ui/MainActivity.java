@@ -189,7 +189,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         header.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("v0.3.0 · 独立提供方 · 地图(CH2/CH4) · OPush(CH5) · MiPush(CH6) · Feed协议v1");
+        sub.setText("v0.3.1 · 独立提供方 · 地图(CH2/CH4) · OPush(CH5) · MiPush(CH6) · Feed协议v1");
         sub.setTextColor(Color.parseColor("#DBEAFE"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         sub.setPadding(0, dp(3), 0, 0);
@@ -526,9 +526,26 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         row3.addView(makeActionBtn("清空记录", COLOR_ERR, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                mStore.clearAll();
-                mFeed.clearAll();
-                Toast.makeText(MainActivity.this, "已清空记录与 Feed 队列", Toast.LENGTH_SHORT).show();
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("清空记录")
+                        .setMessage("「仅清事件流」会保留已注册应用状态与 Feed 队列；「全部重置」会同时清空应用列表、Feed 队列与资产缓存。")
+                        .setPositiveButton("仅清事件流", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                mStore.clearEventsOnly();
+                                Toast.makeText(MainActivity.this, "已清空事件流（已保留应用注册与 Feed 队列）", Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                        .setNeutralButton("全部重置", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                mStore.clearAll();
+                                mFeed.clearAll();
+                                Toast.makeText(MainActivity.this, "已清空记录、应用列表与 Feed 队列", Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
             }
         }), btnLp(false));
         card.addView(row3, r3lp);
@@ -793,8 +810,11 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
             int resolved = countResolved(hs.targetsJson);
             String extra = "SKIPPED_ZERO_HOOK".equals(hs.dexKitStatus)
                     ? "零 Hook 待机" : ("DexKit " + hs.dexKitStatus + " · 命中 " + resolved);
-            tv.setText(label + " LSPosed 心跳: " + hs.mode + " · " + extra + " · " + time + "（点击看详情）");
-            tv.setTextColor(COLOR_INFO);
+            long selfUpdatedMs = RegistryStore.getSelfLastUpdateTime(this);
+            boolean stale = selfUpdatedMs > 0L && hs.lastHeartbeatMs < selfUpdatedMs;
+            String warn = stale ? " · ⚠ 旧版进程待重启（请强停+启动）" : "";
+            tv.setText(label + " LSPosed 心跳: " + hs.mode + " · " + extra + " · " + time + warn + "（点击看详情）");
+            tv.setTextColor(stale ? COLOR_WARN : COLOR_INFO);
         }
     }
 

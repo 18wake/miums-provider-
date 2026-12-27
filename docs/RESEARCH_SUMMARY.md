@@ -94,8 +94,8 @@ OPPO 流体云并非只有“App 集成 SDK 在 UMS 注册并回调”这一条�
 | :--- | :--- | :--- |
 | `apk1`（UMS `17.26.6`）& `apk2`（SceneService `17.13.6`）协议分析 | 静态逆向 | ✅ 已静态确认 |
 | `OPush v1.0.15` 流体云优化检索（仅下载进度 `LiquidTasks`） | 静态字节码校验 | ✅ 已静态确认 |
-| 高德地图（`17.06.0.2020`）驾车 `111`（CH2）、步骑行 `101/102`（CH4）、公交 `10200`（CH2 + `ajxBrand`） | 实机验证（Xiaomi HyperOS） | ✅ 已实测通过 |
-| 高德地图 结束清卡（`deleteIntent` / `eventType=2`）、纯巡航红绿灯 (`112`)、打车 (`202`) | 实机验证 | ⏳ 待验证 |
+| 高德地图（`17.06.0.2020` / `16.16.6.2013`）驾车 `111`（CH2 + `deleteIntent` 闭环）、步骑行 `101/102`（CH4）、公交 `10200`（CH2 + `ajxBrand`） | 实机验证（Xiaomi HyperOS） | ✅ 已实测通过 |
+| 高德地图 CH4 `eventType=2`、纯巡航红绿灯 (`112`)、打车 (`202`) | 实机验证 | ⏳ 待验证 |
 | 腾讯地图（`11.9.0`）驾车（CH2 `OppoStrategy` + `deleteEntity`）及公交/骑行负结果 | 实机验证（Xiaomi HyperOS） | ✅ 已实测通过 |
 | 腾讯地图 巡航红绿灯 (`536879383`) | 实机验证 | ⏳ 待验证 |
 | `MiUmsVerifier v0.1.3` 构建、签名一致性、主机单测 `TestProtoWireInspector` | 构建 / 单测 | ✅ 已验证通过 |
@@ -104,7 +104,8 @@ OPPO 流体云并非只有“App 集成 SDK 在 UMS 注册并回调”这一条�
 | `MiUmsVerifier v0.2.1` 构建、签名一致性、主机单测 `TestFocusParamInspector`（含会话区分）+ `TestProtoWireInspector` | 构建 / 单测 | ✅ 已验证通过 |
 | `MiPushDexKitResolver` 10 项锚点对 `xmsf_v1.1.5.apk` 唯一匹配 | 静态字节码校验 | ✅ `10/10` 唯一匹配 |
 | `MiUmsVerifier v0.2.0` CH6 HyperOS 基线实测（`SCANNED 10/10 66ms`、捕获淘宝闪购 `param_v2` + 8 图、`PostedTarget`、`isMiui=1`） | 实机验证（Xiaomi HyperOS） | ✅ 已实测通过 |
-| `MiUmsVerifier v0.2.1` `builder.mExtras` 验真、`FOCUS_PLAN` 图片口径、多应用/多订单并发 `sessionKey` 及取消清理 | 实机验证 | ⏳ 待实机复测 |
+| `MiUmsVerifier v0.2.1` `builder.mExtras` 验真、`FOCUS_PLAN` 图片口径、多应用/多订单并发 `sessionKey` 及取消清理 | 实机验证 | ⏳ 待实机复测（需重启 `com.xiaomi.xmsf`） |
 | 非小米 / 类原生（`isMiui=2`）`FOCUS_PRESERVED` 保留透传与 `FocusCapHooks` 虚拟能力探测 | 实机验证 | ⏳ 待非小米/类原生设备实测 |
-| `MiUmsVerifier v0.3.0` `MiUMS Feed Protocol v1` 模块化输出层与 `dev.miums.provider.feed` 导出端口 | 构建 / 主机单测 | ✅ 已验证通过（待实机自检 #7 与联调） |
+| `MiUmsVerifier v0.3.0` Feed v1 高德 CH2 驾车实测（`latestSeq=77`, `缓存资产数=1` WebP 去重, `deleteIntent` 闭环清零） | 实机验证（Android 17） | ✅ 已实测通过 |
+| `MiUmsVerifier v0.3.1` 修复 CH2 `turnIcon` 沿用、`title` 合成、动态报告版本号、安全清日志与旧版进程提醒 | 构建 / 主机单测 | ✅ 已验证通过（待实机复测 CH6 与联调） |
 | `OHealthBridge`（`experiment/only_miums`）接入 Feed v1 接收端（Phase 2，单槽位并发溢出至 `536878999`） | 主工程开发 | ⏳ 待推进（Phase 1 保持 `OHealthBridge` 零修改，详见 `08_feed_protocol_v1.md`） |

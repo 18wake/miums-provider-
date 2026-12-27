@@ -256,6 +256,17 @@ public final class FeedEnvelope {
                 lifecycle, dedupHint, payload, assets, summary);
     }
 
+    public FeedEnvelope withCarriedAsset(String slot, AssetRef ref) {
+        if (slot == null || slot.isEmpty() || ref == null) {
+            return this;
+        }
+        Map<String, AssetRef> merged = new LinkedHashMap<>(assets);
+        merged.put(slot, ref);
+        return new FeedEnvelope(protocolVersion, eventSeq, eventType, sourceChannel, hostPkg,
+                effectivePkg, sessionKey, idStrategy, templateType, serviceIdHint,
+                lifecycle, dedupHint, payload, merged, summary);
+    }
+
     public FeedEnvelope asRemoved(long nowMs, String reason) {
         Lifecycle nextLifecycle = new Lifecycle(
                 FeedProtocolV1.STATE_CANCELLED,

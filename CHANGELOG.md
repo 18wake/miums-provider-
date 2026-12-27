@@ -4,6 +4,27 @@
 
 ---
 
+## v0.3.1 (`versionCode=8`)
+
+### 修复与改进
+- **修复 CH2 增量帧丢失转向箭头（`assets.turnIcon`）**：`FeedNormalizer` 透传 `isNavigationIconChanged` 标记；`FeedEnvelope` 新增 `withCarriedAsset`；`FeedSessionRegistry.upsert` 在 `isNavigationIconChanged=false` 且当前帧无新图时自动沿用上一帧 `turnIcon`（显式 `isNavigationIconChanged=true` 且为空图时正常清除）。
+- **合成标准化 `payload.title`**：CH2 帧 `mainTitle` 为空时（高德驾车常态），自动拼装 `distance+distanceUnit` + `operation`（回退 `subTitle`）写入 `payload.title`，保留原始原子字段不变。
+- **优化「清空记录」防误清与过期进程提醒（解决情况 B 困扰）**：
+  - 点击「清空记录」弹出选择框，支持**「仅清事件流」**（保留已注册应用列表与 Feed 队列）或**「全部重置」**（清空应用列表、Feed 队列与资产缓存）。
+  - UI 心跳行与 Markdown 报告自动对比 `PackageInfo.lastUpdateTime`：若目标进程（如 `com.xiaomi.xmsf`）心跳早于当前 APK 更新时间，醒目提示 **`⚠ 旧版进程待重启（请强停+启动）`**。
+- **修正报告版本号与高德临时时间戳 ID 清理**：`RegistryStore.buildMarkdownReport` 改为动态读取当前 `versionName`（不再写死 `v0.2.1`）；`recordCh2Share` 限制 `activeEntities` 上限 32，且高德驾车 `deleteIntent` 自动清理纯数字临时时间戳 ID。
+
+### 测试状态
+- **已验证（构建 / 主机单测 / 静态字节码校验）**：
+  - `bash build.sh` 构建与签名一致性校验通过（`versionCode=8`, `versionName=0.3.1`，与 `v0.1.2`–`v0.3.0` 同一本地测试证书）。
+  - 主机侧 JVM 单元测试 `TestFeedProtocolV1`（含 CH2 `turnIcon` 沿用、显式清空与 `payload.title` 合成断言）、`TestFocusParamInspector`、`TestProtoWireInspector` 与 `10/10` MiPush 锚点校验全部通过。
+- **已实测（`v0.3.0` 基线，Android 17 / 高德 `16.16.6.2013`）**：
+  - 高德 CH2 驾车（`SCANNED 15/18 372ms`, `14 hooks`）31 帧刷新 + `deleteIntent` 闭环清除（`活跃会话数=0`, `缓存资产数=1` WebP 去重生效）。
+- **待实机复测**：
+  - 重启 `com.xiaomi.xmsf` 加载 `v0.3.1` 后实测真实 MiPush CH6 超级岛 + Feed v1 队列、高德增量帧持续保留 `turnIcon` 与 `title`、「仅清事件流」行为及 Phase 2 联调。
+
+---
+
 ## v0.3.0 (`versionCode=7`)
 
 ### 新增与改进

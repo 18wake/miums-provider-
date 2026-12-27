@@ -4,7 +4,7 @@
 
 本项目独立于 `18wake/OHealthBridge`，用于在合入主工程前完成多通道协议逆向验证、双模 LSPosed / DexKit 动态适配与脱敏日志诊断。
 
-- **当前验证器版本**：`v0.3.0`（`versionCode=7`）
+- **当前验证器版本**：`v0.3.1`（`versionCode=8`）
 - **包名**：`dev.miums.verifier`
 - **构建方式**：独立 Bash + `aapt` + `javac`（Java 8）+ `d8`（`--min-api 26`）+ `zipalign` + `apksigner`（无 Gradle、无 AndroidX）
 - **Xposed 框架要求**：libxposed API `101` / `102`（`staticScope=true`），强制使用 **DexKit 2.3.1** 动态定位宿主方法，所有 Hook 开关默认 `false`（**Zero-Hook Standby** 零 Hook 待机模式）
@@ -31,9 +31,9 @@
 
 ```text
 .
-├── AndroidManifest.xml          # dev.miums.verifier v0.3.0 (versionCode=7)
+├── AndroidManifest.xml          # dev.miums.verifier v0.3.1 (versionCode=8)
 ├── build.sh                     # 独立构建脚本（自动拉取并校验 DexKit 2.3.1 与 FlatBuffers 23.5.26）
-├── CHANGELOG.md                 # v0.1.0 ~ v0.3.0 变更记录
+├── CHANGELOG.md                 # v0.1.0 ~ v0.3.1 变更记录
 ├── META-INF/
 │   ├── DexKit-LICENSE.txt       # DexKit 开源许可证
 │   ├── FlatBuffers-LICENSE.txt  # FlatBuffers 开源许可证

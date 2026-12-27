@@ -78,6 +78,14 @@ public final class FeedSessionRegistry {
             FeedEnvelope prev = mActiveSessions.remove(envelope.sessionKey);
             if (prev != null) {
                 unindexLocked(prev);
+                if (FeedProtocolV1.CH_CH2_INTENT.equals(envelope.sourceChannel)
+                        && !envelope.assets.containsKey(FeedProtocolV1.ASSET_TURN_ICON)
+                        && !envelope.payload.optBoolean("isNavigationIconChanged", false)) {
+                    FeedEnvelope.AssetRef prevTurnIcon = prev.assets.get(FeedProtocolV1.ASSET_TURN_ICON);
+                    if (prevTurnIcon != null) {
+                        envelope = envelope.withCarriedAsset(FeedProtocolV1.ASSET_TURN_ICON, prevTurnIcon);
+                    }
+                }
             }
             FeedEnvelope stamped = envelope.withEventSeq(++mLatestSeq);
             mActiveSessions.put(stamped.sessionKey, stamped);

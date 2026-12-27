@@ -487,7 +487,9 @@ public final class RegistryStore {
             rec.ch2ShareCount++;
             addNonEmpty(rec.intentNames, intentName);
             addNonEmpty(rec.serviceIds, serviceId);
-            addNonEmpty(rec.activeEntities, entityId);
+            if (nonEmpty(entityId) && (rec.activeEntities.size() < 32 || rec.activeEntities.contains(entityId))) {
+                rec.activeEntities.add(entityId);
+            }
             String tag = nonEmpty(serviceId) ? serviceId : nonEmptyOr(intentName, "shareIntent");
             appendEventLocked(now, CH2_INTENT, "SHARE", callingPkg, "shareIntent", tag, summary, rawPayload, response);
         }
@@ -507,6 +509,15 @@ public final class RegistryStore {
                 for (String eid : entityIds) {
                     if (eid != null) {
                         rec.activeEntities.remove(eid);
+                    }
+                }
+            }
+            if (AMAP_PKG.equals(callingPkg) && intentName != null && intentName.contains("Driving")) {
+                Iterator<String> it = rec.activeEntities.iterator();
+                while (it.hasNext()) {
+                    String eid = it.next();
+                    if (eid != null && eid.matches("^\\d{10,}$")) {
+                        it.remove();
                     }
                 }
             }
@@ -725,6 +736,15 @@ public final class RegistryStore {
         }
     }
 
+    public void clearEventsOnly() {
+        synchronized (mLock) {
+            mEvents.clear();
+            mNextEventId = 1L;
+            // Preserve mApps, mHookStatuses, and Feed v1 active sessions so clearing logs doesn't look like unregistering.
+        }
+        schedulePersistAndNotify();
+    }
+
     public void clearAll() {
         synchronized (mLock) {
             mApps.clear();
@@ -745,6 +765,8 @@ public final class RegistryStore {
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US);
         String nowStr = fmt.format(new Date());
 
+        String selfVer = getInstalledVersion(ctx, ctx.getPackageName());
+        long selfUpdatedMs = getSelfLastUpdateTime(ctx);
         String amapPkgVer = getInstalledVersion(ctx, AMAP_PKG);
         String tmapPkgVer = getInstalledVersion(ctx, TMAP_PKG);
         String opushPkgVer = getInstalledVersion(ctx, OPUSH_PKG);
@@ -756,7 +778,7 @@ public final class RegistryStore {
         int nativeFocusProto = getNativeFocusProtocol(ctx);
 
         StringBuilder sb = new StringBuilder();
-        sb.append("# MiUmsVerifier 诊断报告 (v0.2.1)\n\n");
+        sb.append("# MiUmsVerifier 诊断报告 (").append(selfVer).append(")\n\n");
 
         // 1. Environment & Hook Status
         sb.append("## 1. 运行环境与 Hook 状态\n\n");
@@ -802,6 +824,9 @@ public final class RegistryStore {
                 sb.append("（`").append(fmt.format(new Date(hs.lastHeartbeatMs))).append("`）");
             }
             sb.append("\n");
+            if (hs.lastHeartbeatMs > 0L && selfUpdatedMs > 0L && hs.lastHeartbeatMs < selfUpdatedMs) {
+                sb.append("- **⚠ 版本提醒**：心跳早于当前 APK 更新时间，目标进程尚未重启加载新版\n");
+            }
             sb.append("- **Hook 上报版本**：`").append(safeOr(hs.appVersion, "-")).append("`\n");
             sb.append("- **DexKit 状态**：`").append(hs.dexKitStatus).append("`\n\n");
             sb.append("```json\n");
@@ -955,6 +980,15 @@ public final class RegistryStore {
             return pi.versionName + " (code " + code + ")";
         } catch (PackageManager.NameNotFoundException ignored) {
             return "未安装";
+        }
+    }
+
+    public static long getSelfLastUpdateTime(Context ctx) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            return pi.lastUpdateTime;
+        } catch (Throwable ignored) {
+            return 0L;
         }
     }
 
