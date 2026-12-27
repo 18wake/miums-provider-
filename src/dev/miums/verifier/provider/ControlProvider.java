@@ -27,6 +27,7 @@ public final class ControlProvider extends ContentProvider {
     public static final String METHOD_REPORT_HEARTBEAT = "reportHookHeartbeat";
     public static final String METHOD_REPORT_EVENT = "reportHookEvent";
     public static final String METHOD_REPORT_OPUSH_EVENT = "reportOpushEvent";
+    public static final String METHOD_REPORT_MIPUSH_EVENT = "reportMipushEvent";
 
     @Override
     public boolean onCreate() {
@@ -43,32 +44,29 @@ public final class ControlProvider extends ContentProvider {
         if (ctx == null) {
             return null;
         }
-        String callerPkg = resolveCallerPackage(ctx);
-        if (!isAuthorized(callerPkg)) {
-            Bundle deny = new Bundle();
-            deny.putBoolean("ok", false);
-            deny.putString("error", "unauthorized");
-            return deny;
-        }
-
         String safeMethod = method == null ? "" : method;
-        if (METHOD_PING.equals(safeMethod)) {
-            Bundle out = new Bundle();
-            out.putBoolean("ok", true);
-            out.putString("version", "0.1.3");
-            return out;
-        }
+        boolean isSelf = Binder.getCallingUid() == Process.myUid();
+        String callerPkg = resolveCallerPackage(ctx);
+
+        // Allow non-sensitive boolean config reads for any caller (third-party FocusCapHooks standby check).
         if (METHOD_GET_CONFIG.equals(safeMethod)) {
             Bundle out = VerifierConfig.load(ctx).toBundle();
             out.putBoolean("ok", true);
             return out;
         }
+
+        boolean focusCapOn = VerifierConfig.load(ctx).mipushSpoofFocusCap;
+        boolean authorizedCore = isAuthorized(callerPkg);
+
         if (METHOD_REPORT_HEARTBEAT.equals(safeMethod)) {
+            if (!authorizedCore && !focusCapOn) {
+                return deny("unauthorized");
+            }
             if (extras != null) {
-                String pkg = extras.getString("pkg", "");
-                if (pkg == null || pkg.isEmpty()) {
-                    pkg = callerPkg;
-                }
+                // External non-verifier callers can never spoof another package's heartbeat.
+                String pkg = isSelf
+                        ? nonEmptyOr(extras.getString("pkg", ""), callerPkg)
+                        : nonEmptyOr(callerPkg, extras.getString("pkg", ""));
                 String appVer = extras.getString("appVersion", "");
                 if (appVer == null || appVer.isEmpty()) {
                     appVer = extras.getString("amapVersion", "");
@@ -84,6 +82,49 @@ public final class ControlProvider extends ContentProvider {
             }
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
+            return out;
+        }
+
+        if (METHOD_REPORT_MIPUSH_EVENT.equals(safeMethod)) {
+            String kind = extras != null ? extras.getString("kind", "") : "";
+            boolean isMipushCaller = isSelf || RegistryStore.MIPUSH_PKG.equals(callerPkg);
+            boolean isScopedThirdParty = focusCapOn
+                    && ("FOCUS_CAP_PROBE".equals(kind) || "LOCAL_FOCUS_NOTIFY".equals(kind));
+            if (!isMipushCaller && !isScopedThirdParty) {
+                return deny("mipush_or_focus_cap_only");
+            }
+            if (extras != null) {
+                String targetPkg = isMipushCaller
+                        ? nonEmptyOr(extras.getString("targetPkg", ""), RegistryStore.MIPUSH_PKG)
+                        : nonEmptyOr(callerPkg, "unknown");
+                RegistryStore.get(ctx).recordMipushEvent(
+                        targetPkg,
+                        kind,
+                        extras.getString("method", ""),
+                        extras.getString("tag", ""),
+                        extras.getString("summary", ""),
+                        extras.getString("rawPayload", ""),
+                        extras.getString("maskedRegId", ""),
+                        extras.getBoolean("isRegEvent", false),
+                        extras.getBoolean("isDownlinkEvent", false),
+                        extras.getBoolean("isFocusHit", false),
+                        extras.getBoolean("isPreserved", false),
+                        extras.getBoolean("isProbe", false)
+                );
+            }
+            Bundle out = new Bundle();
+            out.putBoolean("ok", true);
+            return out;
+        }
+
+        if (!authorizedCore) {
+            return deny("unauthorized");
+        }
+
+        if (METHOD_PING.equals(safeMethod)) {
+            Bundle out = new Bundle();
+            out.putBoolean("ok", true);
+            out.putString("version", "0.2.0");
             return out;
         }
         if (METHOD_REPORT_EVENT.equals(safeMethod)) {
@@ -104,12 +145,8 @@ public final class ControlProvider extends ContentProvider {
             return out;
         }
         if (METHOD_REPORT_OPUSH_EVENT.equals(safeMethod)) {
-            if (Binder.getCallingUid() != Process.myUid()
-                    && !RegistryStore.OPUSH_PKG.equals(callerPkg)) {
-                Bundle deny = new Bundle();
-                deny.putBoolean("ok", false);
-                deny.putString("error", "opush_only");
-                return deny;
+            if (!isSelf && !RegistryStore.OPUSH_PKG.equals(callerPkg)) {
+                return deny("opush_only");
             }
             if (extras != null) {
                 String targetPkg = extras.getString("targetPkg", "");
@@ -137,13 +174,25 @@ public final class ControlProvider extends ContentProvider {
         return null;
     }
 
+    private Bundle deny(String error) {
+        Bundle deny = new Bundle();
+        deny.putBoolean("ok", false);
+        deny.putString("error", error);
+        return deny;
+    }
+
+    private String nonEmptyOr(String value, String fallback) {
+        return (value != null && !value.isEmpty()) ? value : fallback;
+    }
+
     private boolean isAuthorized(String callerPkg) {
         if (Binder.getCallingUid() == Process.myUid()) {
             return true;
         }
         return RegistryStore.AMAP_PKG.equals(callerPkg)
                 || RegistryStore.TMAP_PKG.equals(callerPkg)
-                || RegistryStore.OPUSH_PKG.equals(callerPkg);
+                || RegistryStore.OPUSH_PKG.equals(callerPkg)
+                || RegistryStore.MIPUSH_PKG.equals(callerPkg);
     }
 
     private String resolveCallerPackage(Context ctx) {

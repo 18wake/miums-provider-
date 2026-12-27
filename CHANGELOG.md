@@ -4,6 +4,29 @@
 
 ---
 
+## v0.2.0 (`versionCode=5`)
+
+### 新增与改进
+- **新增 `CH6_MIPUSH` 跨 ROM 超级岛观测与透传桥接原型（`magisk317/MiPushFramework` `com.xiaomi.xmsf`）**：
+  - `META-INF/xposed/scope.list` 新增 `com.xiaomi.xmsf`；`AndroidManifest.xml` `<queries>` 新增 `com.xiaomi.xmsf`。**不在 Manifest 声明 `miui.statusbar.notification.public` Provider**，避免在小米 HyperOS 上与系统 `com.android.systemui` 冲突导致 `INSTALL_FAILED_CONFLICTING_PROVIDER`。
+  - `VerifierConfig` 新增 3 个默认关闭（`false`）的开关：`mipush_hook_observe`（CH6 全链路观测）、`mipush_preserve_focus_extras`（在非 MIUI 上保留原始 `miui.focus.*` extras 供 `OHealthBridge` 使用）、`mipush_spoof_focus_cap`（为三方应用虚拟 HyperOS 超级岛能力探测并观测本地焦点通知）。
+  - `MiPushDexKitResolver` 通过 DexKit 2.3.1 动态定位 `magisk317/MiPushFramework` 10 个核心方法（零硬编码混淆名，含 APK 时间戳缓存与失败降级）；在官方小米 `com.xiaomi.xmsf`（0/10 命中）上安全上报 `STOCK_OR_UNSUPPORTED_XMSF` 并直接返回，不做任何 Hook。
+  - `MiPushHooks` 实现注册请求/结果观测（严格不读 `regSecret`、`regId` 强制脱敏）、`miui.focus.param` / `miui.focus.param.custom` / `miui.focus.pic_*` 载荷解析、订单 ID 映射与取消追踪、区分服务端下发与 `MiPushIslandPayloadBuilder` 合成岛卡；开启 `mipush_preserve_focus_extras` 时采用 **Fail-Closed** 校验（重建 `Plan` 前后双重核对 `toString()` 标记，仅改 `attachMiuiFocusExtras=true` 且保持 `allowIslandProxy=false`），确保无损保留原始超级岛 JSON 与图片 Bundle。
+  - `FocusParamInspector`（纯 Java 零 Android 依赖）：支持 `param_v2` / `param_v1` / `flat` / `custom_only` 解析、`miui.focus.pic_*` URL 查询参数/片段脱敏（防签名 token 泄露）及 `Plan.toString()` 标记解析。
+  - `FocusCapHooks`（纯 Android Framework Hook，无 DexKit、无 Manifest 冲突）：按需仅在原生缺失或返回 `<=0`/`false` 时虚拟 `Settings.System("notification_focus_protocol") = 3` 与 `ContentResolver.call("miui.statusbar.notification.public", "canShowFocus") -> true`，并只读观测三方应用本地 `NotificationManager.notify` 中的 `miui.focus.*` 通知。
+  - `ControlProvider` 版本号升至 `0.2.0`，放行 `com.xiaomi.xmsf`，新增 `reportMipushEvent`，并按严格白名单允许三方应用在开启 `mipush_spoof_focus_cap` 时回传自身 `FOCUS_CAP_PROBE` / `LOCAL_FOCUS_NOTIFY`（强制绑定真实调用包名防伪造）。
+  - `MainActivity` 与 `RegistryStore` 新增 `MiPush` 环境/原生焦点协议检测行、3 个 CH6 开关、强停/启动 `MiPush` 快捷按钮、`CH6` 筛选标签与颜色区分（紫色 `FOCUS_PRESERVED` / 翠绿 `FOCUS_*` & `LOCAL_FOCUS_*` / 天蓝常规）、`com.xiaomi.xmsf` 置顶卡片、Markdown 报告 `CH6` 章节及第 6 项通道自检（模拟 `param_v2` `FOCUS_PRESERVED`）。
+
+### 测试状态
+- **已验证（构建 / 主机单测 / 静态字节码校验）**：
+  - `bash build.sh` 编译打包并签名校验通过（与 `v0.1.2` / `v0.1.3` 使用同一本地测试证书）。
+  - 主机侧 JVM 单元测试 `TestFocusParamInspector`（`ALL_CH6_UNIT_TESTS_PASSED`）与 `TestProtoWireInspector`（`ALL_CH5_UNIT_TESTS_PASSED`）全部通过。
+  - `arm64-v8a_normal_xmsf_v1.1.5_release.apk`（`magisk317/MiPushFramework` `v1.1.5`）静态字节码锚点交叉校验：`10/10` 唯一匹配（`ALL_10_MIPUSH_ANCHORS_UNIQUE_OK`）。
+- **待实机验证**：
+  - 在非小米/类原生 ROM 上安装 `magisk317/MiPushFramework` 后勾选 `com.xiaomi.xmsf` 及目标三方应用，验证运行态 DexKit 扫描、真实服务端 `miui.focus.param` 捕获与保留、以及 `OHealthBridge` 对接闭环；在小米 HyperOS 上验证 `STOCK_OR_UNSUPPORTED_XMSF` 安全退避及无 Manifest 冲突覆盖安装。
+
+---
+
 ## v0.1.3 (`versionCode=4`)
 
 ### 新增与改进

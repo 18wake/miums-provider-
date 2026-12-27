@@ -79,6 +79,10 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private static final int COLOR_INFO_BG = Color.parseColor("#DBEAFE");
     private static final int COLOR_CH5 = Color.parseColor("#4338CA");
     private static final int COLOR_CH5_BG = Color.parseColor("#E0E7FF");
+    private static final int COLOR_CH6 = Color.parseColor("#0284C7");
+    private static final int COLOR_CH6_BG = Color.parseColor("#E0F2FE");
+    private static final int COLOR_CH6_FOCUS = Color.parseColor("#047857");
+    private static final int COLOR_CH6_FOCUS_BG = Color.parseColor("#D1FAE5");
     private static final int COLOR_FLUID = Color.parseColor("#7E22CE");
     private static final int COLOR_FLUID_BG = Color.parseColor("#F3E8FF");
     private static final int COLOR_SKIP = Color.parseColor("#C2410C");
@@ -89,6 +93,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private static final String FILTER_CH2 = RegistryStore.CH2_INTENT;
     private static final String FILTER_CH4 = RegistryStore.CH4_SHARED;
     private static final String FILTER_CH5 = RegistryStore.CH5_OPUSH;
+    private static final String FILTER_CH6 = RegistryStore.CH6_MIPUSH;
     private static final String FILTER_HOOK = RegistryStore.CH_HOOK;
 
     private final SimpleDateFormat mTimeFmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
@@ -99,11 +104,14 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private TextView mEnvAmapText;
     private TextView mEnvTmapText;
     private TextView mEnvOpushText;
+    private TextView mEnvMipushText;
+    private TextView mEnvFocusProtoText;
     private TextView mEnvCh2Text;
     private TextView mEnvCh4Text;
     private TextView mEnvAmapHookText;
     private TextView mEnvTmapHookText;
     private TextView mEnvOpushHookText;
+    private TextView mEnvMipushHookText;
     private LinearLayout mAppsContainer;
     private LinearLayout mEventsContainer;
     private TextView mModeHintText;
@@ -116,6 +124,8 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private String mLastTmapDexKitStatus = "NOT_RUN";
     private String mLastOpushTargetsJson = "{}";
     private String mLastOpushDexKitStatus = "NOT_RUN";
+    private String mLastMipushTargetsJson = "{}";
+    private String mLastMipushDexKitStatus = "NOT_RUN";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -163,7 +173,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         header.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("v0.1.3 · 独立验证包 · 高德/腾讯地图 (CH2/CH4) & OPush 云侧观测 (CH5)");
+        sub.setText("v0.2.0 · 独立验证包 · 地图(CH2/CH4) · OPush(CH5) · MiPush超级岛(CH6)");
         sub.setTextColor(Color.parseColor("#DBEAFE"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         sub.setPadding(0, dp(3), 0, 0);
@@ -206,6 +216,8 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         mEnvAmapText = makeInfoRow();
         mEnvTmapText = makeInfoRow();
         mEnvOpushText = makeInfoRow();
+        mEnvMipushText = makeInfoRow();
+        mEnvFocusProtoText = makeInfoRow();
         mEnvCh2Text = makeInfoRow();
         mEnvCh4Text = makeInfoRow();
         mEnvAmapHookText = makeInfoRow();
@@ -229,15 +241,25 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 showDexKitDialog("OPush DexKit 目标匹配详情", mLastOpushDexKitStatus, mLastOpushTargetsJson);
             }
         });
+        mEnvMipushHookText = makeInfoRow();
+        mEnvMipushHookText.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showDexKitDialog("MiPush DexKit 目标匹配详情", mLastMipushDexKitStatus, mLastMipushTargetsJson);
+            }
+        });
 
         card.addView(mEnvAmapText);
         card.addView(mEnvTmapText);
         card.addView(mEnvOpushText);
+        card.addView(mEnvMipushText);
+        card.addView(mEnvFocusProtoText);
         card.addView(mEnvCh2Text);
         card.addView(mEnvCh4Text);
         card.addView(mEnvAmapHookText);
         card.addView(mEnvTmapHookText);
         card.addView(mEnvOpushHookText);
+        card.addView(mEnvMipushHookText);
         return card;
     }
 
@@ -304,6 +326,20 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 "仅在内存中使用会话密钥只读探测 channelId≠1 帧，严禁输出或落盘密钥",
                 VerifierConfig.KEY_OPUSH_DECRYPT_NON_CH1, cfg.opushDecryptNonCh1));
 
+        card.addView(makeDivider());
+        card.addView(makeSectionLabel("MiPush 超级岛桥接 (CH6 · " + RegistryStore.MIPUSH_PKG + " & 三方应用)"));
+        card.addView(makeSwitchRow("观测 MiPush 超级岛与注册（CH6 只读）",
+                "抓取开源 MiPushFramework 的 miui.focus.param/pics、订单 ID 映射、取消与注册结果（regId 脱敏）",
+                VerifierConfig.KEY_MIPUSH_OBSERVE, cfg.mipushObserve));
+        card.addView(makeDivider());
+        card.addView(makeSwitchRow("在非 MIUI 保留原始 miui.focus.* extras",
+                "通过 DexKit 仅将 Plan.attachMiuiFocusExtras 改为 true（Fail-Closed 校验），保留原始超级岛 JSON 与图片供 OHealthBridge 使用",
+                VerifierConfig.KEY_MIPUSH_PRESERVE_FOCUS, cfg.mipushPreserveFocus));
+        card.addView(makeDivider());
+        card.addView(makeSwitchRow("虚拟 HyperOS 超级岛能力探测（三方应用）",
+                "仅在原生缺失/为 0 时返回 notification_focus_protocol=3 与 canShowFocus=true，并只读观测本地焦点通知（需在 LSPosed 勾选目标应用）",
+                VerifierConfig.KEY_MIPUSH_SPOOF_FOCUS_CAP, cfg.mipushSpoofFocusCap));
+
         return card;
     }
 
@@ -338,7 +374,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 VerifierConfig.setFlag(MainActivity.this, key, isChecked);
                 updateModeBanner();
                 Toast.makeText(MainActivity.this,
-                        isChecked ? "已开启，若此前为零 Hook 待机请强停并重启对应目标应用（高德/腾讯/OPush）" : "已关闭（运行中约 2 秒内生效）",
+                        isChecked ? "已开启，若此前为零 Hook 待机请强停并重启对应目标应用" : "已关闭（运行中约 2 秒内生效）",
                         Toast.LENGTH_SHORT).show();
             }
         });
@@ -410,6 +446,25 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         }), btnLp(false));
         card.addView(rowOpush, rOpushLp);
 
+        LinearLayout rowMipush = new LinearLayout(this);
+        rowMipush.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rMipushLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rMipushLp.topMargin = dp(8);
+        rowMipush.addView(makeActionBtn("强停 MiPush", Color.parseColor("#D97706"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                forceStopApp(RegistryStore.MIPUSH_PKG, "MiPush");
+            }
+        }), btnLp(true));
+        rowMipush.addView(makeActionBtn("启动 MiPush", COLOR_CH6, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                launchApp(RegistryStore.MIPUSH_PKG, "MiPush");
+            }
+        }), btnLp(false));
+        card.addView(rowMipush, rMipushLp);
+
         LinearLayout row3 = new LinearLayout(this);
         row3.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams r3lp = new LinearLayout.LayoutParams(
@@ -453,9 +508,10 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tabLp.bottomMargin = dp(8);
         addFilterTab(tabs, "全部", FILTER_ALL, true);
-        addFilterTab(tabs, "通道2", FILTER_CH2, true);
-        addFilterTab(tabs, "通道4", FILTER_CH4, true);
+        addFilterTab(tabs, "CH2", FILTER_CH2, true);
+        addFilterTab(tabs, "CH4", FILTER_CH4, true);
         addFilterTab(tabs, "CH5", FILTER_CH5, true);
+        addFilterTab(tabs, "CH6", FILTER_CH6, true);
         addFilterTab(tabs, "Hook", FILTER_HOOK, false);
         card.addView(tabs, tabLp);
 
@@ -511,6 +567,16 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         mEnvOpushText.setText("OPush (" + RegistryStore.OPUSH_PKG + "): " + opushInfo);
         mEnvOpushText.setTextColor(opushInfo.equals("未安装") ? COLOR_ERR : COLOR_TEXT);
 
+        String mipushInfo = queryAppVersion(RegistryStore.MIPUSH_PKG);
+        mEnvMipushText.setText("MiPush (" + RegistryStore.MIPUSH_PKG + "): " + mipushInfo);
+        mEnvMipushText.setTextColor(mipushInfo.equals("未安装") ? COLOR_ERR : COLOR_TEXT);
+
+        int focusProto = RegistryStore.getNativeFocusProtocol(this);
+        ProviderInfo focusPi = getPackageManager().resolveContentProvider("miui.statusbar.notification.public", 0);
+        String focusOwner = focusPi == null ? "无原生 Provider（非小米/类原生）" : focusPi.packageName;
+        mEnvFocusProtoText.setText("原生超级岛协议: " + focusProto + " · focusProvider=" + focusOwner);
+        mEnvFocusProtoText.setTextColor(focusProto >= 2 ? COLOR_OK : COLOR_SUB);
+
         // Provider ownership checks
         renderAuthorityRow(mEnvCh2Text, "通道 2 (" + IntelligentIntentProvider.AUTHORITY + ")",
                 IntelligentIntentProvider.AUTHORITY);
@@ -531,6 +597,11 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         mLastOpushTargetsJson = opushHs.targetsJson;
         mLastOpushDexKitStatus = opushHs.dexKitStatus;
         renderHeartbeatRow(mEnvOpushHookText, "OPush", opushHs);
+
+        RegistryStore.HookStatus mipushHs = snap.getHookStatus(RegistryStore.MIPUSH_PKG);
+        mLastMipushTargetsJson = mipushHs.targetsJson;
+        mLastMipushDexKitStatus = mipushHs.dexKitStatus;
+        renderHeartbeatRow(mEnvMipushHookText, "MiPush", mipushHs);
     }
 
     private String queryAppVersion(String pkg) {
@@ -576,10 +647,14 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         boolean amapOn = cfg.anyAmapHookEnabled();
         boolean tmapOn = cfg.anyTmapHookEnabled();
         boolean opushOn = cfg.anyOpushHookEnabled();
+        boolean mipushOn = cfg.anyMipushHookEnabled();
+        boolean capOn = cfg.anyFocusCapHookEnabled();
         String status = "高德: " + (amapOn ? "增强" : "待机")
                 + " | 腾讯: " + (tmapOn ? "增强" : "待机")
-                + " | OPush: " + (opushOn ? "CH5只读" : "待机");
-        if (!amapOn && !tmapOn && !opushOn) {
+                + " | OPush: " + (opushOn ? "CH5" : "待机")
+                + " | MiPush: " + (mipushOn ? (cfg.mipushPreserveFocus ? "CH6桥接" : "CH6只读") : "待机")
+                + " | 探测: " + (capOn ? "虚拟OS3" : "关");
+        if (!amapOn && !tmapOn && !opushOn && !mipushOn && !capOn) {
             mModeHintText.setText(status + "（均不会加载 DexKit 或修改宿主行为）");
             mModeHintText.setTextColor(COLOR_OK);
             mModeHintText.setBackground(roundRect(COLOR_OK_BG, 8));
@@ -603,10 +678,11 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private void renderApps(List<RegistryStore.AppRecord> apps) {
         mAppsContainer.removeAllViews();
 
-        // Always show Amap, Tencent Map, and OPush cards first; pin sceneservice next if seen.
+        // Always show Amap, Tencent Map, OPush, and MiPush cards first; pin sceneservice next if seen.
         RegistryStore.AppRecord amapRec = null;
         RegistryStore.AppRecord tmapRec = null;
         RegistryStore.AppRecord opushRec = null;
+        RegistryStore.AppRecord mipushRec = null;
         RegistryStore.AppRecord sceneRec = null;
         List<RegistryStore.AppRecord> others = new ArrayList<>();
         for (RegistryStore.AppRecord r : apps) {
@@ -616,6 +692,8 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 tmapRec = r;
             } else if (RegistryStore.OPUSH_PKG.equals(r.pkg)) {
                 opushRec = r;
+            } else if (RegistryStore.MIPUSH_PKG.equals(r.pkg)) {
+                mipushRec = r;
             } else if (RegistryStore.SCENESERVICE_PKG.equals(r.pkg)) {
                 sceneRec = r;
             } else {
@@ -631,9 +709,13 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         if (opushRec == null) {
             opushRec = new RegistryStore.AppRecord(RegistryStore.OPUSH_PKG);
         }
+        if (mipushRec == null) {
+            mipushRec = new RegistryStore.AppRecord(RegistryStore.MIPUSH_PKG);
+        }
         mAppsContainer.addView(buildAppRecordView(amapRec));
         mAppsContainer.addView(buildAppRecordView(tmapRec));
         mAppsContainer.addView(buildAppRecordView(opushRec));
+        mAppsContainer.addView(buildAppRecordView(mipushRec));
         if (sceneRec != null) {
             mAppsContainer.addView(buildAppRecordView(sceneRec));
         }
@@ -668,9 +750,13 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         badge.setPadding(dp(8), dp(2), dp(8), dp(2));
         String key = r.statusKey();
-        if (r.opushFluidCloudCount > 0 && r.ch2ShareCount == 0 && r.ch4PushCount == 0) {
+        if ((r.mipushPreservedCount > 0 || r.opushFluidCloudCount > 0)
+                && r.ch2ShareCount == 0 && r.ch4PushCount == 0) {
             badge.setTextColor(COLOR_FLUID);
             badge.setBackground(roundRect(COLOR_FLUID_BG, 10));
+        } else if (r.mipushFocusCount > 0 && r.ch2ShareCount == 0 && r.ch4PushCount == 0) {
+            badge.setTextColor(COLOR_CH6_FOCUS);
+            badge.setBackground(roundRect(COLOR_CH6_FOCUS_BG, 10));
         } else if ("ACTIVE".equals(key)) {
             badge.setTextColor(COLOR_OK);
             badge.setBackground(roundRect(COLOR_OK_BG, 10));
@@ -702,6 +788,13 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                     .append(" · 流体云命中 ").append(r.opushFluidCloudCount)
                     .append(" · 跳过/拒 ").append(r.opushSkipRejectCount);
         }
+        if (r.lastCh6Ms > 0L || RegistryStore.MIPUSH_PKG.equals(r.pkg)) {
+            statsSb.append("\nMiPush(CH6): 注册 ").append(r.mipushRegCount)
+                    .append(" · 下行 ").append(r.mipushDownlinkCount)
+                    .append(" · 超级岛 ").append(r.mipushFocusCount)
+                    .append(" · 保留 ").append(r.mipushPreservedCount)
+                    .append(" · 探测 ").append(r.mipushProbeCount);
+        }
         TextView stats = new TextView(this);
         stats.setTextColor(COLOR_TEXT);
         stats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -711,7 +804,8 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
 
         if (!r.intentNames.isEmpty() || !r.serviceIds.isEmpty() || !r.ch4Targets.isEmpty()
                 || !r.activeEntities.isEmpty() || !r.lastOpushRegIdMasked.isEmpty()
-                || !r.opushEventTypes.isEmpty()) {
+                || !r.opushEventTypes.isEmpty() || !r.lastMipushRegIdMasked.isEmpty()
+                || !r.mipushEventTypes.isEmpty()) {
             StringBuilder detail = new StringBuilder();
             if (!r.intentNames.isEmpty()) {
                 detail.append("intents: ").append(TextUtils.join(", ", r.intentNames)).append('\n');
@@ -726,10 +820,16 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 detail.append("activeIds: ").append(TextUtils.join(", ", r.activeEntities)).append('\n');
             }
             if (!r.lastOpushRegIdMasked.isEmpty()) {
-                detail.append("regId(脱敏): ").append(r.lastOpushRegIdMasked).append('\n');
+                detail.append("opushRegId(脱敏): ").append(r.lastOpushRegIdMasked).append('\n');
             }
             if (!r.opushEventTypes.isEmpty()) {
-                detail.append("opushEvents: ").append(TextUtils.join(", ", r.opushEventTypes));
+                detail.append("opushEvents: ").append(TextUtils.join(", ", r.opushEventTypes)).append('\n');
+            }
+            if (!r.lastMipushRegIdMasked.isEmpty()) {
+                detail.append("mipushRegId(脱敏): ").append(r.lastMipushRegIdMasked).append('\n');
+            }
+            if (!r.mipushEventTypes.isEmpty()) {
+                detail.append("mipushEvents: ").append(TextUtils.join(", ", r.mipushEventTypes));
             }
             TextView detTv = new TextView(this);
             detTv.setText(detail.toString().trim());
@@ -761,7 +861,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         mEventsCountText.setText(shown.size() + " 条");
         if (shown.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("暂无记录。可先点「通道自检」确认 Provider 响应正常，再启动高德/腾讯地图或 OPush。");
+            empty.setText("暂无记录。可先点「通道自检」确认 Provider 响应正常，再启动高德/腾讯地图、OPush 或 MiPush。");
             empty.setTextColor(COLOR_SUB);
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             empty.setPadding(dp(4), dp(12), dp(4), dp(12));
@@ -814,6 +914,18 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
             } else {
                 pill.setTextColor(COLOR_CH5);
                 pill.setBackground(roundRect(COLOR_CH5_BG, 6));
+            }
+        } else if (RegistryStore.CH6_MIPUSH.equals(e.channel)) {
+            pill.setText("CH6·" + e.kind);
+            if ("FOCUS_PRESERVED".equals(e.kind)) {
+                pill.setTextColor(COLOR_FLUID);
+                pill.setBackground(roundRect(COLOR_FLUID_BG, 6));
+            } else if (e.kind.startsWith("FOCUS_") || e.kind.startsWith("LOCAL_FOCUS_")) {
+                pill.setTextColor(COLOR_CH6_FOCUS);
+                pill.setBackground(roundRect(COLOR_CH6_FOCUS_BG, 6));
+            } else {
+                pill.setTextColor(COLOR_CH6);
+                pill.setBackground(roundRect(COLOR_CH6_BG, 6));
             }
         } else {
             pill.setText("HOOK");
@@ -1100,6 +1212,70 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 } catch (Throwable t) {
                     allOk = false;
                     sb.append("✗ CH5 reportOpushEvent 异常: ").append(t.getMessage()).append('\n');
+                }
+
+                // 6. CH6 reportMipushEvent (mock param_v2 Super Island FOCUS_PRESERVED)
+                try {
+                    String mockMasked = "MI_SEL...TEST(len=32)";
+                    String mockPkg = "com.example.mipush.selftest";
+                    JSONObject paramV2 = new JSONObject();
+                    paramV2.put("orderId", "self_test_order_1");
+                    paramV2.put("scene", "foodDelivery");
+                    paramV2.put("sequence", 1);
+                    paramV2.put("param_island", new JSONObject().put("islandProperty", 1));
+                    paramV2.put("baseInfo", new JSONObject().put("title", "CH6自检超级岛"));
+                    JSONObject focusObj = new JSONObject().put("param_v2", paramV2);
+                    JSONObject mockPayload = new JSONObject();
+                    mockPayload.put("packageName", mockPkg);
+                    mockPayload.put("registrationIdMasked", mockMasked);
+                    mockPayload.put("miui.focus.param", focusObj);
+                    mockPayload.put("miui.focus.pic_logo", "https://example.com/logo.png");
+
+                    Bundle args = new Bundle();
+                    args.putString("targetPkg", mockPkg);
+                    args.putString("kind", "FOCUS_PRESERVED");
+                    args.putString("method", "selfTest.reportMipushEvent");
+                    args.putString("tag", "foodDelivery");
+                    args.putString("summary", "preserved miui.focus.* pkg=" + mockPkg + " shape=param_v2 自检模拟");
+                    args.putString("rawPayload", mockPayload.toString());
+                    args.putString("maskedRegId", mockMasked);
+                    args.putBoolean("isRegEvent", false);
+                    args.putBoolean("isDownlinkEvent", true);
+                    args.putBoolean("isFocusHit", true);
+                    args.putBoolean("isPreserved", true);
+                    args.putBoolean("isProbe", false);
+
+                    Bundle r = cr.call(ControlProvider.URI, ControlProvider.METHOD_REPORT_MIPUSH_EVENT, null, args);
+                    boolean rpcOk = r != null && r.getBoolean("ok", false);
+                    RegistryStore.Snapshot snap = mStore.snapshot();
+                    boolean eventFound = false;
+                    for (RegistryStore.EventRecord er : snap.events) {
+                        if (RegistryStore.CH6_MIPUSH.equals(er.channel)
+                                && "FOCUS_PRESERVED".equals(er.kind)
+                                && mockPkg.equals(er.callingPkg)
+                                && "selfTest.reportMipushEvent".equals(er.method)) {
+                            eventFound = true;
+                            break;
+                        }
+                    }
+                    boolean appUpdated = false;
+                    for (RegistryStore.AppRecord ar : snap.apps) {
+                        if (mockPkg.equals(ar.pkg)
+                                && ar.mipushFocusCount > 0
+                                && ar.mipushPreservedCount > 0
+                                && mockMasked.equals(ar.lastMipushRegIdMasked)) {
+                            appUpdated = true;
+                            break;
+                        }
+                    }
+                    boolean ok = rpcOk && eventFound && appUpdated;
+                    sb.append(ok ? "✓" : "✗").append(" CH6 reportMipushEvent (超级岛桥接): ")
+                            .append(ok ? "通过 (已脱敏落库)" : ("rpc=" + rpcOk + " event=" + eventFound + " app=" + appUpdated))
+                            .append('\n');
+                    allOk &= ok;
+                } catch (Throwable t) {
+                    allOk = false;
+                    sb.append("✗ CH6 reportMipushEvent 异常: ").append(t.getMessage()).append('\n');
                 }
 
                 final boolean finalOk = allOk;

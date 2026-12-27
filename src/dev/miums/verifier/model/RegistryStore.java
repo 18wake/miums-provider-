@@ -43,6 +43,7 @@ public final class RegistryStore {
     public static final String AMAP_PKG = "com.autonavi.minimap";
     public static final String TMAP_PKG = "com.tencent.map";
     public static final String OPUSH_PKG = "com.coloros.mcs";
+    public static final String MIPUSH_PKG = "com.xiaomi.xmsf";
     public static final String SCENESERVICE_PKG = "com.coloros.sceneservice";
     public static final String UMS_PKG = "com.oplus.pantanal.ums";
     private static final int MAX_EVENTS = 200;
@@ -51,6 +52,7 @@ public final class RegistryStore {
     public static final String CH2_INTENT = "CH2_INTENT";
     public static final String CH4_SHARED = "CH4_SHARED";
     public static final String CH5_OPUSH = "CH5_OPUSH";
+    public static final String CH6_MIPUSH = "CH6_MIPUSH";
     public static final String CH_HOOK = "HOOK_TRACE";
 
     public interface Listener {
@@ -64,6 +66,7 @@ public final class RegistryStore {
         public long lastCh2Ms;
         public long lastCh4Ms;
         public long lastCh5Ms;
+        public long lastCh6Ms;
         public long lastHookMs;
         public int ch2ProbeCount;
         public int ch2ShareCount;
@@ -74,13 +77,20 @@ public final class RegistryStore {
         public int opushDownlinkCount;
         public int opushFluidCloudCount;
         public int opushSkipRejectCount;
+        public int mipushRegCount;
+        public int mipushDownlinkCount;
+        public int mipushFocusCount;
+        public int mipushPreservedCount;
+        public int mipushProbeCount;
         public int hookTraceCount;
         public String lastOpushRegIdMasked = "";
+        public String lastMipushRegIdMasked = "";
         public final Set<String> intentNames = new LinkedHashSet<>();
         public final Set<String> ch4Targets = new LinkedHashSet<>();
         public final Set<String> serviceIds = new LinkedHashSet<>();
         public final Set<String> activeEntities = new LinkedHashSet<>();
         public final Set<String> opushEventTypes = new LinkedHashSet<>();
+        public final Set<String> mipushEventTypes = new LinkedHashSet<>();
 
         public AppRecord(String pkg) {
             this.pkg = pkg;
@@ -93,6 +103,7 @@ public final class RegistryStore {
             c.lastCh2Ms = lastCh2Ms;
             c.lastCh4Ms = lastCh4Ms;
             c.lastCh5Ms = lastCh5Ms;
+            c.lastCh6Ms = lastCh6Ms;
             c.lastHookMs = lastHookMs;
             c.ch2ProbeCount = ch2ProbeCount;
             c.ch2ShareCount = ch2ShareCount;
@@ -103,13 +114,20 @@ public final class RegistryStore {
             c.opushDownlinkCount = opushDownlinkCount;
             c.opushFluidCloudCount = opushFluidCloudCount;
             c.opushSkipRejectCount = opushSkipRejectCount;
+            c.mipushRegCount = mipushRegCount;
+            c.mipushDownlinkCount = mipushDownlinkCount;
+            c.mipushFocusCount = mipushFocusCount;
+            c.mipushPreservedCount = mipushPreservedCount;
+            c.mipushProbeCount = mipushProbeCount;
             c.hookTraceCount = hookTraceCount;
             c.lastOpushRegIdMasked = lastOpushRegIdMasked;
+            c.lastMipushRegIdMasked = lastMipushRegIdMasked;
             c.intentNames.addAll(intentNames);
             c.ch4Targets.addAll(ch4Targets);
             c.serviceIds.addAll(serviceIds);
             c.activeEntities.addAll(activeEntities);
             c.opushEventTypes.addAll(opushEventTypes);
+            c.mipushEventTypes.addAll(mipushEventTypes);
             return c;
         }
 
@@ -117,8 +135,17 @@ public final class RegistryStore {
             if (ch2ShareCount > 0 || ch4PushCount > 0) {
                 return "已注册并回调数据";
             }
+            if (mipushPreservedCount > 0) {
+                return "已保留超级岛载荷 (CH6)";
+            }
+            if (mipushFocusCount > 0) {
+                return "命中超级岛 (CH6)";
+            }
             if (opushFluidCloudCount > 0) {
                 return "命中云侧流体云 (CH5)";
+            }
+            if (mipushDownlinkCount > 0) {
+                return "已收到 MiPush 下行";
             }
             if (opushDownlinkCount > 0) {
                 return "已收到 OPush 下行";
@@ -126,8 +153,14 @@ public final class RegistryStore {
             if (ch2ProbeCount > 0 || ch2DeleteCount > 0 || ch4EndCount > 0) {
                 return "已探测注册";
             }
+            if (mipushRegCount > 0) {
+                return "已注册 MiPush";
+            }
             if (opushRegCount > 0) {
                 return "已注册 OPush";
+            }
+            if (mipushProbeCount > 0) {
+                return "已探测超级岛能力";
             }
             if (opushSkipRejectCount > 0) {
                 return "OPush 跳过/拒绝";
@@ -139,11 +172,14 @@ public final class RegistryStore {
         }
 
         public String statusKey() {
-            if (ch2ShareCount > 0 || ch4PushCount > 0 || opushFluidCloudCount > 0 || opushDownlinkCount > 0) {
+            if (ch2ShareCount > 0 || ch4PushCount > 0 || opushFluidCloudCount > 0
+                    || opushDownlinkCount > 0 || mipushFocusCount > 0
+                    || mipushPreservedCount > 0 || mipushDownlinkCount > 0) {
                 return "ACTIVE";
             }
             if (ch2ProbeCount > 0 || ch2DeleteCount > 0 || ch4EndCount > 0
-                    || opushRegCount > 0 || opushSkipRejectCount > 0) {
+                    || opushRegCount > 0 || opushSkipRejectCount > 0
+                    || mipushRegCount > 0 || mipushProbeCount > 0) {
                 return "PROBED";
             }
             if (hookTraceCount > 0) {
@@ -160,6 +196,7 @@ public final class RegistryStore {
             o.put("lastCh2Ms", lastCh2Ms);
             o.put("lastCh4Ms", lastCh4Ms);
             o.put("lastCh5Ms", lastCh5Ms);
+            o.put("lastCh6Ms", lastCh6Ms);
             o.put("lastHookMs", lastHookMs);
             o.put("ch2ProbeCount", ch2ProbeCount);
             o.put("ch2ShareCount", ch2ShareCount);
@@ -170,13 +207,20 @@ public final class RegistryStore {
             o.put("opushDownlinkCount", opushDownlinkCount);
             o.put("opushFluidCloudCount", opushFluidCloudCount);
             o.put("opushSkipRejectCount", opushSkipRejectCount);
+            o.put("mipushRegCount", mipushRegCount);
+            o.put("mipushDownlinkCount", mipushDownlinkCount);
+            o.put("mipushFocusCount", mipushFocusCount);
+            o.put("mipushPreservedCount", mipushPreservedCount);
+            o.put("mipushProbeCount", mipushProbeCount);
             o.put("hookTraceCount", hookTraceCount);
             o.put("lastOpushRegIdMasked", safe(lastOpushRegIdMasked));
+            o.put("lastMipushRegIdMasked", safe(lastMipushRegIdMasked));
             o.put("intentNames", new JSONArray(intentNames));
             o.put("ch4Targets", new JSONArray(ch4Targets));
             o.put("serviceIds", new JSONArray(serviceIds));
             o.put("activeEntities", new JSONArray(activeEntities));
             o.put("opushEventTypes", new JSONArray(opushEventTypes));
+            o.put("mipushEventTypes", new JSONArray(mipushEventTypes));
             return o;
         }
 
@@ -187,6 +231,7 @@ public final class RegistryStore {
             r.lastCh2Ms = o.optLong("lastCh2Ms", 0L);
             r.lastCh4Ms = o.optLong("lastCh4Ms", 0L);
             r.lastCh5Ms = o.optLong("lastCh5Ms", 0L);
+            r.lastCh6Ms = o.optLong("lastCh6Ms", 0L);
             r.lastHookMs = o.optLong("lastHookMs", 0L);
             r.ch2ProbeCount = o.optInt("ch2ProbeCount", 0);
             r.ch2ShareCount = o.optInt("ch2ShareCount", 0);
@@ -197,13 +242,20 @@ public final class RegistryStore {
             r.opushDownlinkCount = o.optInt("opushDownlinkCount", 0);
             r.opushFluidCloudCount = o.optInt("opushFluidCloudCount", 0);
             r.opushSkipRejectCount = o.optInt("opushSkipRejectCount", 0);
+            r.mipushRegCount = o.optInt("mipushRegCount", 0);
+            r.mipushDownlinkCount = o.optInt("mipushDownlinkCount", 0);
+            r.mipushFocusCount = o.optInt("mipushFocusCount", 0);
+            r.mipushPreservedCount = o.optInt("mipushPreservedCount", 0);
+            r.mipushProbeCount = o.optInt("mipushProbeCount", 0);
             r.hookTraceCount = o.optInt("hookTraceCount", 0);
             r.lastOpushRegIdMasked = o.optString("lastOpushRegIdMasked", "");
+            r.lastMipushRegIdMasked = o.optString("lastMipushRegIdMasked", "");
             readSet(o.optJSONArray("intentNames"), r.intentNames);
             readSet(o.optJSONArray("ch4Targets"), r.ch4Targets);
             readSet(o.optJSONArray("serviceIds"), r.serviceIds);
             readSet(o.optJSONArray("activeEntities"), r.activeEntities);
             readSet(o.optJSONArray("opushEventTypes"), r.opushEventTypes);
+            readSet(o.optJSONArray("mipushEventTypes"), r.mipushEventTypes);
             return r;
         }
     }
@@ -588,6 +640,47 @@ public final class RegistryStore {
         schedulePersistAndNotify();
     }
 
+    public void recordMipushEvent(String targetPkg, String kind, String method, String tag,
+                                  String summary, String rawPayload, String maskedRegId,
+                                  boolean isRegEvent, boolean isDownlinkEvent,
+                                  boolean isFocusHit, boolean isPreserved, boolean isProbe) {
+        long now = System.currentTimeMillis();
+        String pkg = nonEmptyOr(targetPkg, MIPUSH_PKG);
+        String safeKind = nonEmptyOr(kind, "EVENT");
+        synchronized (mLock) {
+            AppRecord rec = touchAppLocked(pkg, now);
+            rec.lastCh6Ms = now;
+            if (isRegEvent) {
+                rec.mipushRegCount++;
+            }
+            if (isDownlinkEvent) {
+                rec.mipushDownlinkCount++;
+            }
+            if (isFocusHit) {
+                rec.mipushFocusCount++;
+            }
+            if (isPreserved) {
+                rec.mipushPreservedCount++;
+            }
+            if (isProbe) {
+                rec.mipushProbeCount++;
+            }
+            if (nonEmpty(maskedRegId)) {
+                rec.lastMipushRegIdMasked = maskedRegId;
+            }
+            if (rec.mipushEventTypes.size() < 24) {
+                addNonEmpty(rec.mipushEventTypes, safeKind);
+                if (nonEmpty(tag) && tag.length() <= 48 && rec.mipushEventTypes.size() < 24) {
+                    rec.mipushEventTypes.add(tag);
+                }
+            }
+            appendEventLocked(now, CH6_MIPUSH, safeKind, pkg,
+                    safe(method), safe(tag), safe(summary), safe(rawPayload), "");
+        }
+        logEvent(CH6_MIPUSH, safeKind, pkg, method, tag, summary);
+        schedulePersistAndNotify();
+    }
+
     public Snapshot snapshot() {
         synchronized (mLock) {
             List<AppRecord> appsCopy = new ArrayList<>();
@@ -627,12 +720,15 @@ public final class RegistryStore {
         String amapPkgVer = getInstalledVersion(ctx, AMAP_PKG);
         String tmapPkgVer = getInstalledVersion(ctx, TMAP_PKG);
         String opushPkgVer = getInstalledVersion(ctx, OPUSH_PKG);
+        String mipushPkgVer = getInstalledVersion(ctx, MIPUSH_PKG);
 
         String ch2Owner = resolveOwner(ctx, "IntelligentIntent");
         String ch4Owner = resolveOwner(ctx, "com.nearme.instant.platform.sharedDataCentre");
+        String focusOwner = resolveOwner(ctx, "miui.statusbar.notification.public");
+        int nativeFocusProto = getNativeFocusProtocol(ctx);
 
         StringBuilder sb = new StringBuilder();
-        sb.append("# MiUmsVerifier 诊断报告 (v0.1.3)\n\n");
+        sb.append("# MiUmsVerifier 诊断报告 (v0.2.0)\n\n");
 
         // 1. Environment & Hook Status
         sb.append("## 1. 运行环境与 Hook 状态\n\n");
@@ -645,8 +741,11 @@ public final class RegistryStore {
         sb.append("- **高德版本 (`").append(AMAP_PKG).append("`)**：`").append(amapPkgVer).append("`\n");
         sb.append("- **腾讯地图版本 (`").append(TMAP_PKG).append("`)**：`").append(tmapPkgVer).append("`\n");
         sb.append("- **OPush 版本 (`").append(OPUSH_PKG).append("`)**：`").append(opushPkgVer).append("`\n");
+        sb.append("- **MiPush 版本 (`").append(MIPUSH_PKG).append("`)**：`").append(mipushPkgVer).append("`\n");
         sb.append("- **通道 2 (`IntelligentIntent`) 归属**：`").append(ch2Owner).append("`\n");
         sb.append("- **通道 4 (`sharedDataCentre`) 归属**：`").append(ch4Owner).append("`\n");
+        sb.append("- **原生超级岛协议 (`notification_focus_protocol`)**：`").append(nativeFocusProto).append("`\n");
+        sb.append("- **原生焦点 Provider (`miui.statusbar.notification.public`)**：`").append(focusOwner).append("`\n");
         sb.append("- **高德开关配置**：`observe=").append(cfg.hookObserve)
                 .append(", driveTraffic=").append(cfg.unlockDriveTraffic)
                 .append(", footRideTaxi=").append(cfg.unlockFootRideTaxi)
@@ -655,12 +754,16 @@ public final class RegistryStore {
                 .append(", tmapForceOppo=").append(cfg.tmapForceOppo)
                 .append(", tmapUnlockApollo=").append(cfg.tmapUnlockApollo).append("`\n");
         sb.append("- **OPush 开关配置**：`opushObserve=").append(cfg.opushObserve)
-                .append(", opushDecryptNonCh1=").append(cfg.opushDecryptNonCh1).append("`\n\n");
+                .append(", opushDecryptNonCh1=").append(cfg.opushDecryptNonCh1).append("`\n");
+        sb.append("- **MiPush/超级岛开关配置**：`mipushObserve=").append(cfg.mipushObserve)
+                .append(", mipushPreserveFocus=").append(cfg.mipushPreserveFocus)
+                .append(", mipushSpoofFocusCap=").append(cfg.mipushSpoofFocusCap).append("`\n\n");
 
         Set<String> hookPkgs = new LinkedHashSet<>();
         hookPkgs.add(AMAP_PKG);
         hookPkgs.add(TMAP_PKG);
         hookPkgs.add(OPUSH_PKG);
+        hookPkgs.add(MIPUSH_PKG);
         hookPkgs.addAll(snap.hookStatuses.keySet());
         for (String pkg : hookPkgs) {
             HookStatus hs = snap.getHookStatus(pkg);
@@ -700,6 +803,19 @@ public final class RegistryStore {
                     }
                     if (!r.opushEventTypes.isEmpty()) {
                         sb.append("- **opushEvents**：`").append(r.opushEventTypes).append("`\n");
+                    }
+                }
+                if (r.lastCh6Ms > 0L || MIPUSH_PKG.equals(r.pkg)) {
+                    sb.append("- **通道 6 (MiPush 超级岛)**：注册 `").append(r.mipushRegCount)
+                            .append("` · 下行 `").append(r.mipushDownlinkCount)
+                            .append("` · 超级岛 `").append(r.mipushFocusCount)
+                            .append("` · 保留载荷 `").append(r.mipushPreservedCount)
+                            .append("` · 能力探测 `").append(r.mipushProbeCount).append("`\n");
+                    if (nonEmpty(r.lastMipushRegIdMasked)) {
+                        sb.append("- **mipushRegId (脱敏)**：`").append(r.lastMipushRegIdMasked).append("`\n");
+                    }
+                    if (!r.mipushEventTypes.isEmpty()) {
+                        sb.append("- **mipushEvents**：`").append(r.mipushEventTypes).append("`\n");
                     }
                 }
                 sb.append("- **Hook 轨迹**：`").append(r.hookTraceCount).append("`\n");
@@ -798,6 +914,15 @@ public final class RegistryStore {
             return pi.packageName + (ctx.getPackageName().equals(pi.packageName) ? "（本验证器）" : "（其他应用！）");
         } catch (Throwable t) {
             return "查询异常: " + t.getMessage();
+        }
+    }
+
+    public static int getNativeFocusProtocol(Context ctx) {
+        try {
+            return android.provider.Settings.System.getInt(ctx.getContentResolver(),
+                    "notification_focus_protocol", 0);
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 

@@ -28,6 +28,10 @@ public final class HookEntry extends XposedModule {
     private static final AtomicBoolean TMAP_HANDLED = new AtomicBoolean(false);
     private static final AtomicBoolean OPUSH_CREATE_HOOKED = new AtomicBoolean(false);
     private static final AtomicBoolean OPUSH_HANDLED = new AtomicBoolean(false);
+    private static final AtomicBoolean MIPUSH_CREATE_HOOKED = new AtomicBoolean(false);
+    private static final AtomicBoolean MIPUSH_HANDLED = new AtomicBoolean(false);
+    private static final AtomicBoolean FOCUS_CAP_CREATE_HOOKED = new AtomicBoolean(false);
+    private static final AtomicBoolean FOCUS_CAP_HANDLED = new AtomicBoolean(false);
     private static volatile String sProcessName = "";
 
     @Override
@@ -49,6 +53,9 @@ public final class HookEntry extends XposedModule {
     }
 
     private void handlePackage(String pkg, final ClassLoader cl, ApplicationInfo appInfo) {
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
         if (RegistryStore.AMAP_PKG.equals(pkg)) {
             if (!isMainProcess(RegistryStore.AMAP_PKG)) {
                 return;
@@ -64,7 +71,25 @@ public final class HookEntry extends XposedModule {
                 return;
             }
             handleOpush(cl);
+        } else if (RegistryStore.MIPUSH_PKG.equals(pkg)) {
+            if (!isMainProcess(RegistryStore.MIPUSH_PKG)) {
+                return;
+            }
+            handleMipush(cl);
+        } else if (isFocusCapCandidate(pkg)) {
+            if (!isMainProcess(pkg)) {
+                return;
+            }
+            handleThirdPartyFocusCap(pkg, cl);
         }
+    }
+
+    private boolean isFocusCapCandidate(String pkg) {
+        return !"dev.miums.verifier".equals(pkg)
+                && !"android".equals(pkg)
+                && !"com.android.systemui".equals(pkg)
+                && !RegistryStore.OPUSH_PKG.equals(pkg)
+                && !RegistryStore.MIPUSH_PKG.equals(pkg);
     }
 
     private boolean isMainProcess(String targetPkg) {
@@ -94,6 +119,9 @@ public final class HookEntry extends XposedModule {
                                 appCtx = base;
                             }
                             VerifierConfig cfg = AmapHooks.fetchConfig(appCtx);
+                            if (cfg.anyFocusCapHookEnabled()) {
+                                FocusCapHooks.install(appCtx, RegistryStore.AMAP_PKG, sProcessName, cfg);
+                            }
                             if (!cfg.anyAmapHookEnabled()) {
                                 Xp.log("[AMAP] Zero-Hook standby (all toggles OFF or verifier unreachable)");
                                 AmapHooks.reportHeartbeatAsync(appCtx, sProcessName,
@@ -136,6 +164,9 @@ public final class HookEntry extends XposedModule {
                             ClassLoader activeCl = app.getClassLoader() != null ? app.getClassLoader() : cl;
                             Xp.setAppClassLoader(activeCl);
                             VerifierConfig cfg = TencentMapHooks.fetchConfig(appCtx);
+                            if (cfg.anyFocusCapHookEnabled()) {
+                                FocusCapHooks.install(appCtx, RegistryStore.TMAP_PKG, sProcessName, cfg);
+                            }
                             if (!cfg.anyTmapHookEnabled()) {
                                 Xp.log("[TMAP] Zero-Hook standby (all toggles OFF or verifier unreachable)");
                                 TencentMapHooks.reportHeartbeatAsync(appCtx, sProcessName,
@@ -184,6 +215,80 @@ public final class HookEntry extends XposedModule {
                             OPushHooks.install(appCtx, activeCl, HookEntry.this, sProcessName, cfg);
                         } catch (Throwable t) {
                             Xp.warn("[OPUSH] onCreate after failed", t);
+                        }
+                        return result;
+                    }
+                });
+    }
+
+    private void handleMipush(final ClassLoader cl) {
+        Xp.setAppClassLoader(cl);
+        if (!MIPUSH_CREATE_HOOKED.compareAndSet(false, true)) {
+            return;
+        }
+        Xp.hookMethod(Application.class, "onCreate", new Class<?>[0],
+                new Xp.MethodHook() {
+                    @Override
+                    protected Object after(XposedInterface.Chain chain, Object result) {
+                        if (!(chain.getThisObject() instanceof Application)) {
+                            return result;
+                        }
+                        if (!MIPUSH_HANDLED.compareAndSet(false, true)) {
+                            return result;
+                        }
+                        try {
+                            Application app = (Application) chain.getThisObject();
+                            Context appCtx = app.getApplicationContext();
+                            if (appCtx == null) {
+                                appCtx = app;
+                            }
+                            ClassLoader activeCl = app.getClassLoader() != null ? app.getClassLoader() : cl;
+                            Xp.setAppClassLoader(activeCl);
+                            VerifierConfig cfg = MiPushHooks.fetchConfig(appCtx);
+                            if (!cfg.anyMipushHookEnabled()) {
+                                Xp.log("[MIPUSH] Zero-Hook standby (all toggles OFF or verifier unreachable)");
+                                MiPushHooks.reportHeartbeatAsync(appCtx, sProcessName,
+                                        "STANDBY_ZERO_HOOK", "SKIPPED_ZERO_HOOK", "{}");
+                                return result;
+                            }
+                            MiPushHooks.install(appCtx, activeCl, HookEntry.this, sProcessName, cfg);
+                        } catch (Throwable t) {
+                            Xp.warn("[MIPUSH] onCreate after failed", t);
+                        }
+                        return result;
+                    }
+                });
+    }
+
+    private void handleThirdPartyFocusCap(final String pkg, final ClassLoader cl) {
+        Xp.setAppClassLoader(cl);
+        if (!FOCUS_CAP_CREATE_HOOKED.compareAndSet(false, true)) {
+            return;
+        }
+        Xp.hookMethod(Application.class, "onCreate", new Class<?>[0],
+                new Xp.MethodHook() {
+                    @Override
+                    protected Object after(XposedInterface.Chain chain, Object result) {
+                        if (!(chain.getThisObject() instanceof Application)) {
+                            return result;
+                        }
+                        if (!FOCUS_CAP_HANDLED.compareAndSet(false, true)) {
+                            return result;
+                        }
+                        try {
+                            Application app = (Application) chain.getThisObject();
+                            Context appCtx = app.getApplicationContext();
+                            if (appCtx == null) {
+                                appCtx = app;
+                            }
+                            VerifierConfig cfg = FocusCapHooks.fetchConfig(appCtx);
+                            if (!cfg.anyFocusCapHookEnabled()) {
+                                // Stay completely silent in Zero-Hook standby for third-party apps.
+                                return result;
+                            }
+                            FocusCapHooks.install(appCtx, pkg, sProcessName, cfg);
+                        } catch (Throwable t) {
+                            Xp.warn("[FOCUS_CAP] onCreate after failed pkg=" + pkg, t);
                         }
                         return result;
                     }

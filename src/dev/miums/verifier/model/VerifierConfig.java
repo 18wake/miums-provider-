@@ -22,6 +22,10 @@ public final class VerifierConfig {
     public static final String KEY_OPUSH_OBSERVE = "opush_hook_observe";
     public static final String KEY_OPUSH_DECRYPT_NON_CH1 = "opush_decrypt_non_ch1";
 
+    public static final String KEY_MIPUSH_OBSERVE = "mipush_hook_observe";
+    public static final String KEY_MIPUSH_PRESERVE_FOCUS = "mipush_preserve_focus_extras";
+    public static final String KEY_MIPUSH_SPOOF_FOCUS_CAP = "mipush_spoof_focus_cap";
+
     public static final String KEY_CONFIG_VERSION = "config_version";
 
     private static final String PREF_NAME = "verifier_config";
@@ -35,6 +39,9 @@ public final class VerifierConfig {
     public final boolean tmapUnlockApollo;
     public final boolean opushObserve;
     public final boolean opushDecryptNonCh1;
+    public final boolean mipushObserve;
+    public final boolean mipushPreserveFocus;
+    public final boolean mipushSpoofFocusCap;
     public final long configVersion;
 
     public VerifierConfig(boolean hookObserve,
@@ -46,6 +53,9 @@ public final class VerifierConfig {
                           boolean tmapUnlockApollo,
                           boolean opushObserve,
                           boolean opushDecryptNonCh1,
+                          boolean mipushObserve,
+                          boolean mipushPreserveFocus,
+                          boolean mipushSpoofFocusCap,
                           long configVersion) {
         this.hookObserve = hookObserve;
         this.unlockDriveTraffic = unlockDriveTraffic;
@@ -56,6 +66,9 @@ public final class VerifierConfig {
         this.tmapUnlockApollo = tmapUnlockApollo;
         this.opushObserve = opushObserve;
         this.opushDecryptNonCh1 = opushDecryptNonCh1;
+        this.mipushObserve = mipushObserve;
+        this.mipushPreserveFocus = mipushPreserveFocus;
+        this.mipushSpoofFocusCap = mipushSpoofFocusCap;
         this.configVersion = configVersion;
     }
 
@@ -71,8 +84,20 @@ public final class VerifierConfig {
         return opushObserve || opushDecryptNonCh1;
     }
 
+    public boolean anyMipushHookEnabled() {
+        return mipushObserve || mipushPreserveFocus;
+    }
+
+    public boolean anyFocusCapHookEnabled() {
+        return mipushSpoofFocusCap;
+    }
+
     public boolean anyHookEnabled() {
-        return anyAmapHookEnabled() || anyTmapHookEnabled() || anyOpushHookEnabled();
+        return anyAmapHookEnabled()
+                || anyTmapHookEnabled()
+                || anyOpushHookEnabled()
+                || anyMipushHookEnabled()
+                || anyFocusCapHookEnabled();
     }
 
     public Bundle toBundle() {
@@ -86,6 +111,9 @@ public final class VerifierConfig {
         b.putBoolean(KEY_TMAP_UNLOCK_APOLLO, tmapUnlockApollo);
         b.putBoolean(KEY_OPUSH_OBSERVE, opushObserve);
         b.putBoolean(KEY_OPUSH_DECRYPT_NON_CH1, opushDecryptNonCh1);
+        b.putBoolean(KEY_MIPUSH_OBSERVE, mipushObserve);
+        b.putBoolean(KEY_MIPUSH_PRESERVE_FOCUS, mipushPreserveFocus);
+        b.putBoolean(KEY_MIPUSH_SPOOF_FOCUS_CAP, mipushSpoofFocusCap);
         b.putLong(KEY_CONFIG_VERSION, configVersion);
         return b;
     }
@@ -104,12 +132,15 @@ public final class VerifierConfig {
                 b.getBoolean(KEY_TMAP_UNLOCK_APOLLO, false),
                 b.getBoolean(KEY_OPUSH_OBSERVE, false),
                 b.getBoolean(KEY_OPUSH_DECRYPT_NON_CH1, false),
+                b.getBoolean(KEY_MIPUSH_OBSERVE, false),
+                b.getBoolean(KEY_MIPUSH_PRESERVE_FOCUS, false),
+                b.getBoolean(KEY_MIPUSH_SPOOF_FOCUS_CAP, false),
                 b.getLong(KEY_CONFIG_VERSION, 0L)
         );
     }
 
     public static VerifierConfig disabled() {
-        return new VerifierConfig(false, false, false, false, false, false, false, false, false, 0L);
+        return new VerifierConfig(false, false, false, false, false, false, false, false, false, false, false, false, 0L);
     }
 
     public static VerifierConfig load(Context ctx) {
@@ -124,6 +155,9 @@ public final class VerifierConfig {
                 sp.getBoolean(KEY_TMAP_UNLOCK_APOLLO, false),
                 sp.getBoolean(KEY_OPUSH_OBSERVE, false),
                 sp.getBoolean(KEY_OPUSH_DECRYPT_NON_CH1, false),
+                sp.getBoolean(KEY_MIPUSH_OBSERVE, false),
+                sp.getBoolean(KEY_MIPUSH_PRESERVE_FOCUS, false),
+                sp.getBoolean(KEY_MIPUSH_SPOOF_FOCUS_CAP, false),
                 sp.getLong(KEY_CONFIG_VERSION, 1L)
         );
     }

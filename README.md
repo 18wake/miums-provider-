@@ -4,7 +4,7 @@
 
 本项目独立于 `18wake/OHealthBridge`，用于在合入主工程前完成多通道协议逆向验证、双模 LSPosed / DexKit 动态适配与脱敏日志诊断。
 
-- **当前验证器版本**：`v0.1.3`（`versionCode=4`）
+- **当前验证器版本**：`v0.2.0`（`versionCode=5`）
 - **包名**：`dev.miums.verifier`
 - **构建方式**：独立 Bash + `aapt` + `javac`（Java 8）+ `d8`（`--min-api 26`）+ `zipalign` + `apksigner`（无 Gradle、无 AndroidX）
 - **Xposed 框架要求**：libxposed API `101` / `102`（`staticScope=true`），强制使用 **DexKit 2.3.1** 动态定位宿主方法，所有 Hook 开关默认 `false`（**Zero-Hook Standby** 零 Hook 待机模式）
@@ -18,7 +18,8 @@
 | **CH2** (`CH2_INTENT`) | `content://IntelligentIntent` | [`IntelligentIntentProvider.java`](src/dev/miums/verifier/provider/IntelligentIntentProvider.java) — 实现 `queryFeature`、`shareIntent`、`deleteIntent`、`deleteEntity`、`getSid`（支持高德扁平 `serviceId.default` 与腾讯嵌套 `serviceId.map.default`） | 常驻接管 |
 | **CH4** (`CH4_SHARED`) | `content://com.nearme.instant.platform.sharedDataCentre` | [`SharedDataCentreProvider.java`](src/dev/miums/verifier/provider/SharedDataCentreProvider.java) — 实现 `setOrUpdateSharedData`，成功返回 `result=200` | 常驻接管 |
 | **CH5** (`CH5_OPUSH`) | `com.coloros.mcs`（`walkonbothsides/OPush`） | [`OPushDexKitResolver.java`](src/dev/miums/verifier/xposed/OPushDexKitResolver.java) + [`OPushHooks.java`](src/dev/miums/verifier/xposed/OPushHooks.java) + [`ProtoWireInspector.java`](src/dev/miums/verifier/xposed/ProtoWireInspector.java) — 16 个只读观测点，捕获 `OPush` 6 大盲区与 `SceneService` 云侧流体云协议 | 默认关闭（零 Hook 待机） |
-| **内部控制/遥测** | `content://dev.miums.verifier.control` | [`ControlProvider.java`](src/dev/miums/verifier/provider/ControlProvider.java) — 仅允许自身 UID、`com.autonavi.minimap`、`com.tencent.map`、`com.coloros.mcs` 访问，负责开关下发与轨迹回传 | 常驻 |
+| **CH6** (`CH6_MIPUSH`) | `com.xiaomi.xmsf`（`magisk317/MiPushFramework`）及三方应用 | [`MiPushDexKitResolver.java`](src/dev/miums/verifier/xposed/MiPushDexKitResolver.java) + [`MiPushHooks.java`](src/dev/miums/verifier/xposed/MiPushHooks.java) + [`FocusParamInspector.java`](src/dev/miums/verifier/xposed/FocusParamInspector.java) + [`FocusCapHooks.java`](src/dev/miums/verifier/xposed/FocusCapHooks.java) — 10 个 DexKit 锚点 + 虚拟 HyperOS 3 能力探测，在非 MIUI 保留原始 `miui.focus.*` extras | 默认关闭（零 Hook 待机） |
+| **内部控制/遥测** | `content://dev.miums.verifier.control` | [`ControlProvider.java`](src/dev/miums/verifier/provider/ControlProvider.java) — 授权自身 UID、高德、腾讯、`com.coloros.mcs`、`com.xiaomi.xmsf`（及开启能力探测开关时的三方应用回传自身 `FOCUS_CAP_PROBE` / `LOCAL_FOCUS_NOTIFY`） | 常驻 |
 | **报告导出** | `dev.miums.verifier.export` | [`ExportProvider.java`](src/dev/miums/verifier/provider/ExportProvider.java) — 私有只读导出完整 Markdown 诊断报告（历史事件自动折叠 Base64 大图，最后一条保留完整原文） | 常驻 |
 
 > 说明：通道 1（`com.oplus.pantanal.ums.IntentProvider` + `SEEDLING_CARD` + `CardServiceServerProvider`）已完成静态逆向分析，但因高德与腾讯地图均未走通道 1，当前 `MiUmsVerifier` 未实现通道 1 服务端。
@@ -29,9 +30,9 @@
 
 ```text
 .
-├── AndroidManifest.xml          # dev.miums.verifier v0.1.3 (versionCode=4)
+├── AndroidManifest.xml          # dev.miums.verifier v0.2.0 (versionCode=5)
 ├── build.sh                     # 独立构建脚本（自动拉取并校验 DexKit 2.3.1 与 FlatBuffers 23.5.26）
-├── CHANGELOG.md                 # v0.1.0 ~ v0.1.3 变更记录
+├── CHANGELOG.md                 # v0.1.0 ~ v0.2.0 变更记录
 ├── META-INF/
 │   ├── DexKit-LICENSE.txt       # DexKit 开源许可证
 │   ├── FlatBuffers-LICENSE.txt  # FlatBuffers 开源许可证
@@ -46,13 +47,14 @@
 
 ## 文档索引
 
-1. **[`docs/RESEARCH_SUMMARY.md`](docs/RESEARCH_SUMMARY.md)** — **总览归纳（推荐先读）**：五通道架构、各应用（高德/腾讯/淘宝闪购/美团/支付宝等）接入矩阵、协议差异、OPush 非 ColorOS 注册排障清单与验证状态矩阵。
+1. **[`docs/RESEARCH_SUMMARY.md`](docs/RESEARCH_SUMMARY.md)** — **总览归纳（推荐先读）**：六通道（CH1~CH6）架构、各应用接入矩阵、协议差异、OPush 结论与非 ColorOS 注册排障清单、MiPush 超级岛桥接方向及验证状态矩阵。
 2. [`docs/01_ums_sdk_registration_analysis.md`](docs/01_ums_sdk_registration_analysis.md) — OPPO 系统服务端（`com.oplus.pantanal.ums` `17.26.6` 与 `com.coloros.sceneservice` `17.13.6`）逆向报告。
 3. [`docs/02_amap_fluid_cloud_analysis.md`](docs/02_amap_fluid_cloud_analysis.md) — 高德地图（`com.autonavi.minimap` `17.06.0.2020`）流体云接入逆向报告。
 4. [`docs/03_tencent_map_fluid_cloud_analysis.md`](docs/03_tencent_map_fluid_cloud_analysis.md) — 腾讯地图（国内官方版 `com.tencent.map` `11.9.0`）流体云接入逆向报告。
 5. [`docs/04_opush_ch5_research_report.md`](docs/04_opush_ch5_research_report.md) — `walkonbothsides/OPush`（`v1.0.15`）源码调研与 CH5 设计草案（文末附与 `v0.1.3` 实现对齐说明）。
 6. [`docs/05_real_device_test_findings.md`](docs/05_real_device_test_findings.md) — 已脱敏实机验证结论汇总（高德四种交通方式 + 腾讯地图驾车/公交/骑行）。
 7. [`docs/06_log_analysis_guide.md`](docs/06_log_analysis_guide.md) — `MiUmsVerifier` 诊断报告分析指南（可直接发给其他 AI 做低额度日志分析）。
+8. [`docs/07_mipush_ch6_focus_bridge.md`](docs/07_mipush_ch6_focus_bridge.md) — `magisk317/MiPushFramework`（`v1.1.5`）CH6 跨 ROM 超级岛观测、原始 extras 透传与虚拟能力探测设计文档。
 
 ---
 
