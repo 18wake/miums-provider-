@@ -173,7 +173,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         header.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("v0.2.0 · 独立验证包 · 地图(CH2/CH4) · OPush(CH5) · MiPush超级岛(CH6)");
+        sub.setText("v0.2.1 · 独立验证包 · 地图(CH2/CH4) · OPush(CH5) · MiPush超级岛(CH6)");
         sub.setTextColor(Color.parseColor("#DBEAFE"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         sub.setPadding(0, dp(3), 0, 0);

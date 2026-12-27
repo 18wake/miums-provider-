@@ -4,6 +4,30 @@
 
 ---
 
+## v0.2.1 (`versionCode=6`)
+
+### 修复与改进
+- **修复 `notifPublish` 最终状态误报（`finalFocus=false finalPics=false`）**：在 `magisk317/MiPushFramework v1.1.5` 中 `NotificationController.publish` 返回纯枚举（`PostedTarget` 等），不含 `Notification` 字段；现优先检查 `result` 的 `Notification` 字段，回退读取 `arg[4]`（`NotificationCompat.Builder`）的 `Bundle` 字段（`builder.mExtras`）或无参 `Bundle` getter，同时在日志中打印可读枚举名（如 `PostedTarget`）与 `extrasInspected` / `extrasSource` / `finalPicCount`。
+- **修复 `FOCUS_PLAN` 图片计数缩减为 `pics=1`**：`hookFocusPlan` 补读 `arg[1]`（`PushMetaInfo`）的 `extra` 映射，与 `FOCUS_INBOUND` / `FOCUS_PUBLISH` 统计口径一致。
+- **新增多通知 / 多应用并发会话区分（为接入 `OHealthBridge` 做准备）**：
+  - `FocusParamInspector.resolveSessionIdentity(pkg, insp, notificationId)` 生成稳定复合会话键 `sessionKey`（`pkg|scene或business|order:<orderId>|nid:<notificationId>`，依次降级 `notifyId` → `notificationId_fallback`）并记录 `idStrategy`。
+  - `MiPushHooks` 在 `FOCUS_PUBLISH` 上报 `sessionKey`、`idStrategy`、`postOwner`；在 `notifCancel` / `focusSlotCancel` 及 `cancel=true` 帧上透传 `isCancel=true` 与 `notificationId`。
+  - `ControlProvider` 转发可选参数 `sessionKey`、`isCancel`、`notificationId`（兼容旧调用方）；`RegistryStore` 在 `AppRecord.activeEntities` 维护每应用并发活跃会话（上限 32）并在取消时清理对应 `sessionKey` 或 `|nid:<id>`。
+- **修正 `miui.statusbar.notification.public` 归属文案**：新增 `resolveSystemProviderOwner`，系统宿主（如 `com.xiaomi.subscreencenter`）不再被误标为`（其他应用！）`。
+
+### 测试状态
+- **已验证（构建 / 主机单测 / 静态字节码校验）**：
+  - `bash build.sh` 构建与签名一致性校验通过（与 `v0.1.2` / `v0.1.3` / `v0.2.0` 同一本地测试证书）。
+  - 主机侧 JVM 单元测试 `TestFocusParamInspector`（含多订单/多场景/多应用/`notifyId`/`notificationId_fallback` 会话区分测试）与 `TestProtoWireInspector` 全部通过。
+  - `arm64-v8a_normal_xmsf_v1.1.5_release.apk` 静态锚点校验：`10/10` 唯一匹配。
+- **已实测（`v0.2.0` 基线，Xiaomi HyperOS）**：
+  - `com.xiaomi.xmsf` 运行态 DexKit `SCANNED 10/10 (66ms)`，0.6s 内完整捕获 `com.taobao.taobao` 闪购 `param_v2` + `param_island` + 8 张图片下行链路（`FOCUS_ORDER_ID` → `FOCUS_INBOUND` → `FOCUS_PLAN` → `FOCUS_PUBLISH`，`isMiui=1`，返回 `PostedTarget`）。
+- **待实机验证**：
+  - `v0.2.1` 运行态 `builder.mExtras` 验真、`FOCUS_PLAN` 完整 `pics` 与多应用/多订单并发 `activeEntities` 区分及取消清理；
+  - 非小米 / 类原生 ROM（`isMiui=2`）下 `FOCUS_PRESERVED` 保留透传与 `FocusCapHooks` 虚拟能力探测。
+
+---
+
 ## v0.2.0 (`versionCode=5`)
 
 ### 新增与改进

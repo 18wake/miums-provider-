@@ -61,13 +61,36 @@
 
 ---
 
-## 4. 验证状态
+## 4. 多通知 / 多应用并发区分契约（面向 `OHealthBridge` 集成）
+
+虽然 MiPush 框架本身统一运行在单一包名 `com.xiaomi.xmsf` 下，但不同三方应用与同一应用的多个并发订单/场景必须严格区分，防止互相覆盖或误删：
+
+1. **真实包名还原 (`effectivePkg`)**：通知发件包名为 `com.xiaomi.xmsf` 时，依次从 `extras` 的 `target_package` / `miui.targetPkg` / `xmsf_target_package` 还原真实目标应用包名，再进入 `HyperOsFocusParser` / `FocusFluidCards` / 业务槽位路由。
+2. **四元组会话区分键**：后续合入 `OHealthBridge` 时，以 `(effectivePkg) + (sbn.getKey() / notificationId) + (scene或business + orderId或notifyId) + (sequence / cancel)` 管理实例生命周期。
+3. **`MiUmsVerifier v0.2.1` 验证实现**：`FocusParamInspector.resolveSessionIdentity(...)` 生成稳定复合键：
+   - 优先：`pkg|scope|order:<orderId>|nid:<notificationId>`（`idStrategy="orderId"`）
+   - 次选：`pkg|scope|notify:<notifyId>|nid:<notificationId>`（`idStrategy="notifyId"`）
+   - 回退：`pkg|scope|nid:<notificationId>`（`idStrategy="notificationId_fallback"`）
+   - 结合 `cancel=true`、`notifCancel` 与 `focusSlotCancel` 清理 `AppRecord.activeEntities`（单应用上限 32 条并发）。
+
+---
+
+## 5. `v0.2.1` (`versionCode=6`) 遥测修复（基于首轮实测反馈）
+
+1. **`notifPublish` 最终 `extras` 验真**：`v1.1.5` 中 `NotificationController.publish` 返回纯枚举（`PostedTarget` 等），不含 `Notification` 字段；现优先读取 `result` 内 `Notification` 字段，否则回退读取 `arg[4]`（`NotificationCompat.Builder`）的 `Bundle` 字段（`builder.mExtras`）或无参 `Bundle` getter，并记录可读枚举名 `resultLabel`、`extrasInspected`、`extrasSource` 与 `finalPicCount`。
+2. **`FOCUS_PLAN` 图片计数一致性**：`hookFocusPlan` 补充读取 `arg[1]`（`PushMetaInfo`）的 `extra` 映射，避免漏计尚未写入 JSON 的远程 `miui.focus.pic_*` URL。
+3. **系统焦点 Provider 归属文案**：`miui.statusbar.notification.public` 使用 `resolveSystemProviderOwner`，将 `com.xiaomi.subscreencenter` 等系统宿主准确标注为`（系统宿主）`而非`（其他应用！）`。
+
+---
+
+## 6. 验证状态
 
 - **已验证通过（构建 / 主机单测 / 静态字节码校验）**：
-  - `bash build.sh` 构建及签名一致性校验通过（`v0.2.0` / `versionCode=5`）。
-  - 主机侧 JVM 单元测试 `TestFocusParamInspector`（覆盖扁平支付宝格式、京东 `param_v2` + `notifyId` + `param_island` + `multiProgressInfo` + `custom`、`cancel=true`、URL 查询参数脱敏、`Plan.toString()` 解析、非法 JSON 容错、regId 脱敏）与 `TestProtoWireInspector` 回归测试全部通过。
+  - `bash build.sh` 构建及签名一致性校验通过（`v0.2.1` / `versionCode=6`）。
+  - 主机侧 JVM 单元测试 `TestFocusParamInspector`（含 `resolveSessionIdentity` 多订单/多场景/多应用/`notifyId`/回退校验）与 `TestProtoWireInspector` 回归测试全部通过。
   - `MiPushDexKitResolver` 对 `arm64-v8a_normal_xmsf_v1.1.5_release.apk` 字节码静态校验 `10/10` 唯一匹配。
+- **已实测（`v0.2.0` 基线，Xiaomi HyperOS，已脱敏）**：
+  - `com.xiaomi.xmsf` 运行态 DexKit `SCANNED 10/10 (66ms)`，0.6s 内完整捕获 `com.taobao.taobao` 闪购 `param_v2` + `param_island` + 8 张图片下行链路（`FOCUS_ORDER_ID` → `FOCUS_INBOUND` → `FOCUS_PLAN` → `FOCUS_PUBLISH`，`isMiui=1`，返回 `PostedTarget`）。
 - **待实机验证**：
-  - 在非小米 / 类原生 ROM 上安装 `magisk317/MiPushFramework` 后的运行态 DexKit 扫描、真实业务服务端 `miui.focus.param` 捕获、非 MIUI 保留透传验证、以及目标三方应用 `notification_focus_protocol` / `canShowFocus` 虚拟探测验证。
-  - 在真实小米 HyperOS 设备上验证 `STOCK_OR_UNSUPPORTED_XMSF` 安全退避及无 Provider 冲突覆盖安装。
-  - 后续确认实测通过后，再规划在 `OHealthBridge` 增加 `com.xiaomi.xmsf` 发件包名还原（`target_package` / `miui.targetPkg` / `xmsf_target_package`）。
+  - `v0.2.1` 运行态 `builder.mExtras` 验真、`FOCUS_PLAN` 完整 `pics`、多应用/多订单并发 `sessionKey` 与取消清理。
+  - 非小米 / 类原生 ROM（`isMiui=2`）上的 `FOCUS_PRESERVED` 保留透传、`FocusCapHooks` 虚拟能力探测，以及后续 `OHealthBridge` 对接闭环。

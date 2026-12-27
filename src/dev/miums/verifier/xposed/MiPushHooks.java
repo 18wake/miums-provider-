@@ -127,6 +127,25 @@ final class MiPushHooks {
                                                final boolean isFocusHit,
                                                final boolean isPreserved,
                                                final boolean isProbe) {
+        reportMipushEventAsync(targetPkg, kind, method, tag, summary, rawPayload, maskedRegId,
+                isRegEvent, isDownlinkEvent, isFocusHit, isPreserved, isProbe, "", false, 0);
+    }
+
+    private static void reportMipushEventAsync(final String targetPkg,
+                                               final String kind,
+                                               final String method,
+                                               final String tag,
+                                               final String summary,
+                                               final String rawPayload,
+                                               final String maskedRegId,
+                                               final boolean isRegEvent,
+                                               final boolean isDownlinkEvent,
+                                               final boolean isFocusHit,
+                                               final boolean isPreserved,
+                                               final boolean isProbe,
+                                               final String sessionKey,
+                                               final boolean isCancel,
+                                               final int notificationId) {
         final Context ctx = sAppCtx;
         if (ctx == null) {
             return;
@@ -148,6 +167,9 @@ final class MiPushHooks {
                     extras.putBoolean("isFocusHit", isFocusHit);
                     extras.putBoolean("isPreserved", isPreserved);
                     extras.putBoolean("isProbe", isProbe);
+                    extras.putString("sessionKey", safe(sessionKey));
+                    extras.putBoolean("isCancel", isCancel);
+                    extras.putInt("notificationId", notificationId);
                     ctx.getContentResolver().call(ControlProvider.URI,
                             ControlProvider.METHOD_REPORT_MIPUSH_EVENT, null, extras);
                 } catch (Throwable ignored) {
@@ -237,6 +259,7 @@ final class MiPushHooks {
                         return result;
                     }
 
+                    MetaSnapshot meta = readMetaInfo(chain.getArg(1));
                     String origPlanStr = result == null ? "null" : String.valueOf(result);
                     Boolean parsedAttach = FocusParamInspector.parseAttachFlagFromPlanString(origPlanStr);
                     Boolean parsedProxy = FocusParamInspector.parseProxyFlagFromPlanString(origPlanStr);
@@ -246,7 +269,9 @@ final class MiPushHooks {
                             Object rewritten = rewritePlanAttachTrue(result, parsedAttach, parsedProxy);
                             if (rewritten != null) {
                                 FocusParamInspector.InspectionResult insp =
-                                        FocusParamInspector.inspectRaw(configuredFocus, null, null, "", "");
+                                        meta.extra.containsKey(FocusParamInspector.KEY_FOCUS_PARAM)
+                                                ? FocusParamInspector.inspect(meta.extra, meta.title, meta.description)
+                                                : FocusParamInspector.inspectRaw(configuredFocus, null, null, meta.title, meta.description);
                                 JSONObject payload = new JSONObject();
                                 payload.put("packageName", pkg);
                                 payload.put("observedIsMiui", sObservedIsMiui);
@@ -274,9 +299,14 @@ final class MiPushHooks {
                     }
 
                     if (cfg.mipushObserve) {
-                        String sampleJson = hasConfigured ? configuredFocus : generatedFocus;
-                        FocusParamInspector.InspectionResult insp =
-                                FocusParamInspector.inspectRaw(sampleJson, null, null, "", "");
+                        FocusParamInspector.InspectionResult insp;
+                        if (hasConfigured) {
+                            insp = meta.extra.containsKey(FocusParamInspector.KEY_FOCUS_PARAM)
+                                    ? FocusParamInspector.inspect(meta.extra, meta.title, meta.description)
+                                    : FocusParamInspector.inspectRaw(configuredFocus, null, null, meta.title, meta.description);
+                        } else {
+                            insp = FocusParamInspector.inspectRaw(generatedFocus, null, null, meta.title, meta.description);
+                        }
                         JSONObject payload = new JSONObject();
                         payload.put("packageName", pkg);
                         payload.put("isConfigured", hasConfigured);
@@ -402,7 +432,7 @@ final class MiPushHooks {
                         return result;
                     }
 
-                    JSONObject finalInfo = inspectNotifyResult(result);
+                    JSONObject finalInfo = inspectNotifyResult(result, chain.getArg(4));
                     JSONObject payload = new JSONObject();
                     payload.put("packageName", pkg);
                     payload.put("notificationId", notifId);
@@ -415,18 +445,32 @@ final class MiPushHooks {
                     payload.put("notifyResult", finalInfo);
 
                     if (insp.hasFocus) {
+                        FocusParamInspector.SessionIdentity sid =
+                                FocusParamInspector.resolveSessionIdentity(pkg, insp, notifId);
+                        String resLabel = finalInfo.optString("resultLabel",
+                                finalInfo.optString("resultClass", "unknown"));
                         payload.put("focus", new JSONObject(insp.rawJson));
+                        payload.put("sessionKey", sid.sessionKey);
+                        payload.put("idStrategy", sid.idStrategy);
+                        payload.put("postOwner", resLabel);
+
+                        boolean inspected = finalInfo.optBoolean("extrasInspected", false);
                         boolean finalHasParam = finalInfo.optBoolean("finalExtrasHasFocusParam", false);
                         boolean finalHasPics = finalInfo.optBoolean("finalExtrasHasFocusPics", false);
+                        int finalPicCount = finalInfo.optInt("finalPicCount", 0);
                         String finalTarget = finalInfo.optString("finalTargetPkg", "");
-                        String resName = finalInfo.optString("resultClass", "unknown");
+                        String focusStr = inspected
+                                ? ("finalFocus=" + finalHasParam + " finalPics=" + finalHasPics + "(" + finalPicCount + ")")
+                                : "finalFocus=? finalPics=?";
                         String tag = nonEmptyOr(insp.scene, nonEmptyOr(insp.protocolShape, "focus"));
-                        String sum = "notifId=" + notifId + " res=" + resName
-                                + " finalFocus=" + finalHasParam + " finalPics=" + finalHasPics
+                        String sum = "notifId=" + notifId + " res=" + resLabel
+                                + " " + focusStr
                                 + (finalTarget.isEmpty() ? "" : (" targetPkg=" + finalTarget))
+                                + " sid=" + sid.idStrategy + ":" + notifId
                                 + " | " + insp.summary;
                         reportMipushEventAsync(pkg, "FOCUS_PUBLISH", "notifPublish", tag,
-                                sum, payload.toString(), "", false, true, true, false, false);
+                                sum, payload.toString(), "", false, true, true, false, false,
+                                sid.sessionKey, insp.cancel, notifId);
                     } else {
                         JSONArray keysArr = new JSONArray();
                         for (String k : meta.extra.keySet()) {
@@ -550,7 +594,8 @@ final class MiPushHooks {
                     payload.put("flag", flag);
                     reportMipushEventAsync(pkg, "FOCUS_CANCEL", "notifCancel", "id=" + notifId,
                             "cancel notifId=" + notifId + " group=" + nonEmptyOr(group, "-"),
-                            payload.toString(), "", false, false, false, false, false);
+                            payload.toString(), "", false, false, false, false, false,
+                            "", true, notifId);
                 } catch (Throwable ignored) {
                 }
                 return PROCEED;
@@ -583,7 +628,8 @@ final class MiPushHooks {
                     payload.put("userId", userId);
                     reportMipushEventAsync(pkg, "FOCUS_CANCEL", "focusSlotCancel", "slot=" + notifId,
                             "cancelSlot notifId=" + notifId + " tag=" + nonEmptyOr(tag, "-") + " user=" + userId,
-                            payload.toString(), "", false, false, false, false, false);
+                            payload.toString(), "", false, false, false, false, false,
+                            "", true, notifId);
                 } catch (Throwable ignored) {
                 }
                 return PROCEED;
@@ -712,45 +758,110 @@ final class MiPushHooks {
         });
     }
 
-    private static JSONObject inspectNotifyResult(Object result) {
+    private static JSONObject inspectNotifyResult(Object result, Object builderObj) {
         JSONObject info = new JSONObject();
         try {
             if (result == null) {
                 info.put("resultClass", "null");
-                return info;
+                info.put("resultLabel", "null");
+            } else {
+                String clsName = result.getClass().getSimpleName();
+                String label = (result instanceof Enum<?>) ? ((Enum<?>) result).name() : clsName;
+                info.put("resultClass", clsName);
+                info.put("resultLabel", label);
+                info.put("resultString", truncate(String.valueOf(result), 240));
             }
-            info.put("resultClass", result.getClass().getSimpleName());
-            info.put("resultString", truncate(String.valueOf(result), 240));
-            for (Field f : result.getClass().getDeclaredFields()) {
-                if (Notification.class.isAssignableFrom(f.getType())) {
-                    f.setAccessible(true);
-                    Object nObj = f.get(result);
-                    if (nObj instanceof Notification) {
-                        Bundle ex = ((Notification) nObj).extras;
-                        if (ex != null) {
-                            boolean hasParam = !safe(ex.getString(FocusParamInspector.KEY_FOCUS_PARAM, "")).isEmpty();
-                            boolean hasCustom = !safe(ex.getString(FocusParamInspector.KEY_FOCUS_PARAM_CUSTOM, "")).isEmpty();
-                            Bundle pics = ex.getBundle(FocusParamInspector.KEY_FOCUS_PICS);
-                            boolean hasPics = pics != null && !pics.isEmpty();
-                            String targetPkg = nonEmptyOr(
-                                    ex.getString("miui.targetPkg", ""),
-                                    nonEmptyOr(ex.getString("target_package", ""),
-                                            ex.getString("xmsf_target_package", "")));
-                            info.put("finalExtrasHasFocusParam", hasParam);
-                            info.put("finalExtrasHasFocusCustom", hasCustom);
-                            info.put("finalExtrasHasFocusPics", hasPics);
-                            info.put("finalTargetPkg", targetPkg);
-                            JSONArray picKeyArr = new JSONArray();
-                            if (pics != null) {
-                                for (String k : pics.keySet()) {
-                                    picKeyArr.put(k);
+
+            Bundle ex = null;
+            String extrasSource = "unavailable";
+
+            // 1. Check result (and superclasses) for a Notification field (newer upstream beta sealed class).
+            if (result != null) {
+                outer:
+                for (Class<?> c = result.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Field f : c.getDeclaredFields()) {
+                        if (!Modifier.isStatic(f.getModifiers())
+                                && Notification.class.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            Object nObj = f.get(result);
+                            if (nObj instanceof Notification) {
+                                Bundle candidate = ((Notification) nObj).extras;
+                                if (candidate != null) {
+                                    ex = candidate;
+                                    extrasSource = "result.notification";
                                 }
                             }
-                            info.put("finalPicKeys", picKeyArr);
+                            break outer;
                         }
                     }
-                    break;
                 }
+            }
+
+            // 2. Fallback to NotificationCompat.Builder (arg[4], Lye0; in v1.1.5) Bundle field.
+            if (ex == null && builderObj != null) {
+                outer2:
+                for (Class<?> c = builderObj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Field f : c.getDeclaredFields()) {
+                        if (!Modifier.isStatic(f.getModifiers())
+                                && Bundle.class.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            Object bObj = f.get(builderObj);
+                            if (bObj instanceof Bundle) {
+                                ex = (Bundle) bObj;
+                                extrasSource = "builder.mExtras";
+                                break outer2;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Fallback to any 0-arg method on Builder returning Bundle (getExtras() / d()).
+            if (ex == null && builderObj != null) {
+                outer3:
+                for (Class<?> c = builderObj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Method m : c.getDeclaredMethods()) {
+                        if (!Modifier.isStatic(m.getModifiers())
+                                && m.getParameterTypes().length == 0
+                                && Bundle.class.isAssignableFrom(m.getReturnType())) {
+                            try {
+                                m.setAccessible(true);
+                                Object bObj = m.invoke(builderObj);
+                                if (bObj instanceof Bundle) {
+                                    ex = (Bundle) bObj;
+                                    extrasSource = "builder.getExtras";
+                                    break outer3;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            }
+
+            info.put("extrasInspected", ex != null);
+            info.put("extrasSource", extrasSource);
+            if (ex != null) {
+                boolean hasParam = !safe(ex.getString(FocusParamInspector.KEY_FOCUS_PARAM, "")).isEmpty();
+                boolean hasCustom = !safe(ex.getString(FocusParamInspector.KEY_FOCUS_PARAM_CUSTOM, "")).isEmpty();
+                Bundle pics = ex.getBundle(FocusParamInspector.KEY_FOCUS_PICS);
+                boolean hasPics = pics != null && !pics.isEmpty();
+                String targetPkg = nonEmptyOr(
+                        ex.getString("miui.targetPkg", ""),
+                        nonEmptyOr(ex.getString("target_package", ""),
+                                ex.getString("xmsf_target_package", "")));
+                info.put("finalExtrasHasFocusParam", hasParam);
+                info.put("finalExtrasHasFocusCustom", hasCustom);
+                info.put("finalExtrasHasFocusPics", hasPics);
+                info.put("finalTargetPkg", targetPkg);
+                JSONArray picKeyArr = new JSONArray();
+                if (pics != null) {
+                    for (String k : pics.keySet()) {
+                        picKeyArr.put(k);
+                    }
+                }
+                info.put("finalPicCount", picKeyArr.length());
+                info.put("finalPicKeys", picKeyArr);
             }
         } catch (Throwable ignored) {
         }

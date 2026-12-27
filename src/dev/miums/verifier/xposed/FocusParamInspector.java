@@ -109,6 +109,36 @@ final class FocusParamInspector {
         }
     }
 
+    static final class SessionIdentity {
+        final String sessionKey;
+        final String idStrategy;
+
+        SessionIdentity(String sessionKey, String idStrategy) {
+            this.sessionKey = safe(sessionKey);
+            this.idStrategy = safe(idStrategy);
+        }
+    }
+
+    /**
+     * Resolves a deterministic per-session key distinguishing both different apps under
+     * com.xiaomi.xmsf and multiple concurrent orders/scenes within the same app.
+     */
+    static SessionIdentity resolveSessionIdentity(String targetPkg, InspectionResult insp, int notificationId) {
+        String pkg = (targetPkg != null && !targetPkg.isEmpty()) ? targetPkg : "unknown";
+        String scene = insp != null ? nonBlank(insp.scene) : "";
+        String biz = insp != null ? nonBlank(insp.business) : "";
+        String scope = !scene.isEmpty() ? scene : (!biz.isEmpty() ? biz : "default");
+        String orderId = insp != null ? nonBlank(insp.orderId) : "";
+        String notifyId = insp != null ? nonBlank(insp.notifyId) : "";
+        if (!orderId.isEmpty()) {
+            return new SessionIdentity(pkg + "|" + scope + "|order:" + orderId + "|nid:" + notificationId, "orderId");
+        }
+        if (!notifyId.isEmpty()) {
+            return new SessionIdentity(pkg + "|" + scope + "|notify:" + notifyId + "|nid:" + notificationId, "notifyId");
+        }
+        return new SessionIdentity(pkg + "|" + scope + "|nid:" + notificationId, "notificationId_fallback");
+    }
+
     static InspectionResult inspect(Map<String, String> extrasMap, String notifTitle, String notifDesc) {
         if (extrasMap == null || extrasMap.isEmpty()) {
             return InspectionResult.none();

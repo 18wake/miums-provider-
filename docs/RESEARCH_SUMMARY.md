@@ -17,7 +17,7 @@ OPPO 流体云并非只有“App 集成 SDK 在 UMS 注册并回调”这一条�
 | **CH3**：OPPO 云端 Push MCS → SceneService | `SceneAppPushService` / `ScenePushService`（`RECEIVE_MCS_MESSAGE`）→ `ScenesPushManager` | **云端下发**：第三方业务云 → OPPO 云 → MCS → `SceneService` → 部分转为 `content://IntelligentIntent` | 不经本地三方 App 调用 UMS（受服务端 `RegId` / 设备生态约束） | **本地 `MiUMS` 无法直接截获**；须结合 CH5 观测确认真实下行帧 |
 | **CH4**：快应用共享存储中心 | `content://com.nearme.instant.platform.sharedDataCentre`（`setOrUpdateSharedData`） | **单向推送**：`__target` / `__key` / `__data`（JSON ≤ 2048B）/ `__expired`，期望返回 `result=200` | **否**（`org.hapjs.storage.StorageImpl` 零签名、零品牌校验） | **极高可行性，已实测跑通**（高德步行 `101`、骑行 `102`） |
 | **CH5**：`OPush`（`com.coloros.mcs`）长连接只读观测层 | `walkonbothsides/OPush` `v1.0.15` 进程内 16 个 DexKit 目标 | **纯只读观测**：在帧层/解密/Protobuf/日志层拦截，不改变 OPush 行为 | N/A（仅观测） | **已实现于 `MiUmsVerifier v0.1.3`**（主机单测 + 16/16 锚点校验通过，**待装 OPush 实机测试**） |
-| **CH6**：`MiPushFramework` 超级岛桥接（`com.xiaomi.xmsf`） | `magisk317/MiPushFramework` `v1.1.5` 进程内 10 个 DexKit 目标 + 三方应用 Framework Hook | **观测 + 原始 extras 透传 + 虚拟能力探测**：抓取/保留 `miui.focus.param` / `custom` / `pics`，虚拟 `notification_focus_protocol=3` 与 `canShowFocus=true` | 走公开 MiPush 扩展协议（仅按 `regId` 下发） | **已实现于 `MiUmsVerifier v0.2.0`**（主机单测 + `10/10` 锚点校验通过，**待非小米/类原生实机验证**） |
+| **CH6**：`MiPushFramework` 超级岛桥接（`com.xiaomi.xmsf`） | `magisk317/MiPushFramework` `v1.1.5` 进程内 10 个 DexKit 目标 + 三方应用 Framework Hook | **观测 + 原始 extras 透传 + 虚拟能力探测 + 并发会话区分**：抓取/保留 `miui.focus.param` / `custom` / `pics`，虚拟 `notification_focus_protocol=3` 与 `canShowFocus=true` | 走公开 MiPush 扩展协议（仅按 `regId` 下发） | **已实现于 `MiUmsVerifier v0.2.1`**；已在 HyperOS 实测 `10/10` (66ms) 捕获淘宝闪购 `param_v2` (`isMiui=1`, `PostedTarget`)，**待非小米/类原生与多应用并发实测** |
 
 ### 关键纠偏（已对齐 `apk1` & `apk2` 与 `OPush v1.0.15` 源码）
 1. **`com.oplus.pantanal.ums` 的 `PushService` 不是云侧流体云入口**：它仅是 `HLog.PushService`（远程日志收集）。
@@ -73,7 +73,7 @@ OPPO 流体云并非只有“App 集成 SDK 在 UMS 注册并回调”这一条�
 > 3. 会话去重键统一使用 `intentEntity.entityId`（高德驾车还需结合固定会话映射防卡片堆积）；
 > 4. 结束清卡同时监听 `deleteIntent` / `deleteEntity` 与公交 `status=="9"` / `arrived==true`；
 > 5. **`VirtualUmsProvider` 必须与外部接收 Provider 彻底隔离**，严禁向第三方 App 放开 `miumsSetState` / `miumsSetUpk` 等内部管理接口；同时修正 `IntentProvider` 探测键名（见 `01_ums_sdk_registration_analysis.md` 第 6 节）；
-> 6. 对接 `CH6` 开源 MiPush 时，若通知发件包名为 `com.xiaomi.xmsf`，需优先从 `extras` 的 `target_package` / `miui.targetPkg` / `xmsf_target_package` 还原真实目标包名后喂给 `HyperOsFocusParser`。
+> 6. 对接 `CH6` 开源 MiPush 时，若通知发件包名为 `com.xiaomi.xmsf`，需优先从 `extras` 的 `target_package` / `miui.targetPkg` / `xmsf_target_package` 还原真实目标包名后喂给 `HyperOsFocusParser`；同时按四元组 `(effectivePkg) + (sbn.getKey()/notificationId) + (scene或business + orderId或notifyId) + (sequence/cancel)` 区分多应用与同应用多订单并发卡片（已在 `MiUmsVerifier v0.2.1` 的 `resolveSessionIdentity` 中验证原型）。
 
 ---
 
@@ -101,7 +101,9 @@ OPPO 流体云并非只有“App 集成 SDK 在 UMS 注册并回调”这一条�
 | `MiUmsVerifier v0.1.3` 构建、签名一致性、主机单测 `TestProtoWireInspector` | 构建 / 单测 | ✅ 已验证通过 |
 | `OPushDexKitResolver` 16 项锚点对 `OPush-1.0.15.apk` 唯一匹配 | 静态字节码校验 | ✅ `16/16` 唯一匹配 |
 | `MiUmsVerifier v0.1.3` `CH5_OPUSH` 运行态 Hook、真实三方注册与云侧推送捕获 | 实机验证 | ⏳ 待安装 `OPush` 后实测 |
-| `MiUmsVerifier v0.2.0` 构建、签名一致性、主机单测 `TestFocusParamInspector` + `TestProtoWireInspector` | 构建 / 单测 | ✅ 已验证通过 |
+| `MiUmsVerifier v0.2.1` 构建、签名一致性、主机单测 `TestFocusParamInspector`（含会话区分）+ `TestProtoWireInspector` | 构建 / 单测 | ✅ 已验证通过 |
 | `MiPushDexKitResolver` 10 项锚点对 `xmsf_v1.1.5.apk` 唯一匹配 | 静态字节码校验 | ✅ `10/10` 唯一匹配 |
-| `MiUmsVerifier v0.2.0` `CH6_MIPUSH` 非小米/类原生运行态捕获、`Plan` 保留透传与虚拟能力探测 | 实机验证 | ⏳ 待非小米/类原生设备安装 `MiPushFramework` 后实测 |
+| `MiUmsVerifier v0.2.0` CH6 HyperOS 基线实测（`SCANNED 10/10 66ms`、捕获淘宝闪购 `param_v2` + 8 图、`PostedTarget`、`isMiui=1`） | 实机验证（Xiaomi HyperOS） | ✅ 已实测通过 |
+| `MiUmsVerifier v0.2.1` `builder.mExtras` 验真、`FOCUS_PLAN` 图片口径、多应用/多订单并发 `sessionKey` 及取消清理 | 实机验证 | ⏳ 待实机复测 |
+| 非小米 / 类原生（`isMiui=2`）`FOCUS_PRESERVED` 保留透传与 `FocusCapHooks` 虚拟能力探测 | 实机验证 | ⏳ 待非小米/类原生设备实测 |
 | `OHealthBridge` 合入 `CH2`/`CH4`/`CH6` 适配 | 主工程开发 | ⏸ 暂缓（本阶段严格保持 `OHealthBridge` 零修改） |

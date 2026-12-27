@@ -644,6 +644,15 @@ public final class RegistryStore {
                                   String summary, String rawPayload, String maskedRegId,
                                   boolean isRegEvent, boolean isDownlinkEvent,
                                   boolean isFocusHit, boolean isPreserved, boolean isProbe) {
+        recordMipushEvent(targetPkg, kind, method, tag, summary, rawPayload, maskedRegId,
+                isRegEvent, isDownlinkEvent, isFocusHit, isPreserved, isProbe, "", false, 0);
+    }
+
+    public void recordMipushEvent(String targetPkg, String kind, String method, String tag,
+                                  String summary, String rawPayload, String maskedRegId,
+                                  boolean isRegEvent, boolean isDownlinkEvent,
+                                  boolean isFocusHit, boolean isPreserved, boolean isProbe,
+                                  String sessionKey, boolean isCancel, int notificationId) {
         long now = System.currentTimeMillis();
         String pkg = nonEmptyOr(targetPkg, MIPUSH_PKG);
         String safeKind = nonEmptyOr(kind, "EVENT");
@@ -664,6 +673,25 @@ public final class RegistryStore {
             }
             if (isProbe) {
                 rec.mipushProbeCount++;
+            }
+            if (isCancel) {
+                if (nonEmpty(sessionKey)) {
+                    rec.activeEntities.remove(sessionKey);
+                }
+                if (notificationId != 0) {
+                    String nidSuffix = "|nid:" + notificationId;
+                    Iterator<String> it = rec.activeEntities.iterator();
+                    while (it.hasNext()) {
+                        String existing = it.next();
+                        if (existing != null && existing.endsWith(nidSuffix)) {
+                            it.remove();
+                        }
+                    }
+                }
+            } else if (isFocusHit && nonEmpty(sessionKey)) {
+                if (rec.activeEntities.size() < 32 || rec.activeEntities.contains(sessionKey)) {
+                    rec.activeEntities.add(sessionKey);
+                }
             }
             if (nonEmpty(maskedRegId)) {
                 rec.lastMipushRegIdMasked = maskedRegId;
@@ -724,11 +752,11 @@ public final class RegistryStore {
 
         String ch2Owner = resolveOwner(ctx, "IntelligentIntent");
         String ch4Owner = resolveOwner(ctx, "com.nearme.instant.platform.sharedDataCentre");
-        String focusOwner = resolveOwner(ctx, "miui.statusbar.notification.public");
+        String focusOwner = resolveSystemProviderOwner(ctx, "miui.statusbar.notification.public");
         int nativeFocusProto = getNativeFocusProtocol(ctx);
 
         StringBuilder sb = new StringBuilder();
-        sb.append("# MiUmsVerifier 诊断报告 (v0.2.0)\n\n");
+        sb.append("# MiUmsVerifier 诊断报告 (v0.2.1)\n\n");
 
         // 1. Environment & Hook Status
         sb.append("## 1. 运行环境与 Hook 状态\n\n");
@@ -912,6 +940,18 @@ public final class RegistryStore {
                 return "未解析到";
             }
             return pi.packageName + (ctx.getPackageName().equals(pi.packageName) ? "（本验证器）" : "（其他应用！）");
+        } catch (Throwable t) {
+            return "查询异常: " + t.getMessage();
+        }
+    }
+
+    private static String resolveSystemProviderOwner(Context ctx, String authority) {
+        try {
+            ProviderInfo pi = ctx.getPackageManager().resolveContentProvider(authority, 0);
+            if (pi == null) {
+                return "未解析到（非小米/类原生）";
+            }
+            return pi.packageName + "（系统宿主）";
         } catch (Throwable t) {
             return "查询异常: " + t.getMessage();
         }

@@ -4,7 +4,7 @@
 
 本项目独立于 `18wake/OHealthBridge`，用于在合入主工程前完成多通道协议逆向验证、双模 LSPosed / DexKit 动态适配与脱敏日志诊断。
 
-- **当前验证器版本**：`v0.2.0`（`versionCode=5`）
+- **当前验证器版本**：`v0.2.1`（`versionCode=6`）
 - **包名**：`dev.miums.verifier`
 - **构建方式**：独立 Bash + `aapt` + `javac`（Java 8）+ `d8`（`--min-api 26`）+ `zipalign` + `apksigner`（无 Gradle、无 AndroidX）
 - **Xposed 框架要求**：libxposed API `101` / `102`（`staticScope=true`），强制使用 **DexKit 2.3.1** 动态定位宿主方法，所有 Hook 开关默认 `false`（**Zero-Hook Standby** 零 Hook 待机模式）
@@ -18,7 +18,7 @@
 | **CH2** (`CH2_INTENT`) | `content://IntelligentIntent` | [`IntelligentIntentProvider.java`](src/dev/miums/verifier/provider/IntelligentIntentProvider.java) — 实现 `queryFeature`、`shareIntent`、`deleteIntent`、`deleteEntity`、`getSid`（支持高德扁平 `serviceId.default` 与腾讯嵌套 `serviceId.map.default`） | 常驻接管 |
 | **CH4** (`CH4_SHARED`) | `content://com.nearme.instant.platform.sharedDataCentre` | [`SharedDataCentreProvider.java`](src/dev/miums/verifier/provider/SharedDataCentreProvider.java) — 实现 `setOrUpdateSharedData`，成功返回 `result=200` | 常驻接管 |
 | **CH5** (`CH5_OPUSH`) | `com.coloros.mcs`（`walkonbothsides/OPush`） | [`OPushDexKitResolver.java`](src/dev/miums/verifier/xposed/OPushDexKitResolver.java) + [`OPushHooks.java`](src/dev/miums/verifier/xposed/OPushHooks.java) + [`ProtoWireInspector.java`](src/dev/miums/verifier/xposed/ProtoWireInspector.java) — 16 个只读观测点，捕获 `OPush` 6 大盲区与 `SceneService` 云侧流体云协议 | 默认关闭（零 Hook 待机） |
-| **CH6** (`CH6_MIPUSH`) | `com.xiaomi.xmsf`（`magisk317/MiPushFramework`）及三方应用 | [`MiPushDexKitResolver.java`](src/dev/miums/verifier/xposed/MiPushDexKitResolver.java) + [`MiPushHooks.java`](src/dev/miums/verifier/xposed/MiPushHooks.java) + [`FocusParamInspector.java`](src/dev/miums/verifier/xposed/FocusParamInspector.java) + [`FocusCapHooks.java`](src/dev/miums/verifier/xposed/FocusCapHooks.java) — 10 个 DexKit 锚点 + 虚拟 HyperOS 3 能力探测，在非 MIUI 保留原始 `miui.focus.*` extras | 默认关闭（零 Hook 待机） |
+| **CH6** (`CH6_MIPUSH`) | `com.xiaomi.xmsf`（`magisk317/MiPushFramework`）及三方应用 | [`MiPushDexKitResolver.java`](src/dev/miums/verifier/xposed/MiPushDexKitResolver.java) + [`MiPushHooks.java`](src/dev/miums/verifier/xposed/MiPushHooks.java) + [`FocusParamInspector.java`](src/dev/miums/verifier/xposed/FocusParamInspector.java) + [`FocusCapHooks.java`](src/dev/miums/verifier/xposed/FocusCapHooks.java) — 10 个 DexKit 锚点 + 虚拟 HyperOS 3 能力探测 + 多通知/多应用并发 `sessionKey` 区分 + 非 MIUI 保留原始 `miui.focus.*` extras | 默认关闭（零 Hook 待机） |
 | **内部控制/遥测** | `content://dev.miums.verifier.control` | [`ControlProvider.java`](src/dev/miums/verifier/provider/ControlProvider.java) — 授权自身 UID、高德、腾讯、`com.coloros.mcs`、`com.xiaomi.xmsf`（及开启能力探测开关时的三方应用回传自身 `FOCUS_CAP_PROBE` / `LOCAL_FOCUS_NOTIFY`） | 常驻 |
 | **报告导出** | `dev.miums.verifier.export` | [`ExportProvider.java`](src/dev/miums/verifier/provider/ExportProvider.java) — 私有只读导出完整 Markdown 诊断报告（历史事件自动折叠 Base64 大图，最后一条保留完整原文） | 常驻 |
 
@@ -30,9 +30,9 @@
 
 ```text
 .
-├── AndroidManifest.xml          # dev.miums.verifier v0.2.0 (versionCode=5)
+├── AndroidManifest.xml          # dev.miums.verifier v0.2.1 (versionCode=6)
 ├── build.sh                     # 独立构建脚本（自动拉取并校验 DexKit 2.3.1 与 FlatBuffers 23.5.26）
-├── CHANGELOG.md                 # v0.1.0 ~ v0.2.0 变更记录
+├── CHANGELOG.md                 # v0.1.0 ~ v0.2.1 变更记录
 ├── META-INF/
 │   ├── DexKit-LICENSE.txt       # DexKit 开源许可证
 │   ├── FlatBuffers-LICENSE.txt  # FlatBuffers 开源许可证

@@ -109,7 +109,10 @@ public final class ControlProvider extends ContentProvider {
                         extras.getBoolean("isDownlinkEvent", false),
                         extras.getBoolean("isFocusHit", false),
                         extras.getBoolean("isPreserved", false),
-                        extras.getBoolean("isProbe", false)
+                        extras.getBoolean("isProbe", false),
+                        extras.getString("sessionKey", ""),
+                        extras.getBoolean("isCancel", false),
+                        extras.getInt("notificationId", 0)
                 );
             }
             Bundle out = new Bundle();
@@ -124,7 +127,7 @@ public final class ControlProvider extends ContentProvider {
         if (METHOD_PING.equals(safeMethod)) {
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
-            out.putString("version", "0.2.0");
+            out.putString("version", "0.2.1");
             return out;
         }
         if (METHOD_REPORT_EVENT.equals(safeMethod)) {
