@@ -920,6 +920,31 @@ public final class RegistryStore {
             }
         }
 
+        // 5. Standardized MiUMS Feed Protocol v1 active sessions
+        try {
+            dev.miums.verifier.feed.FeedManager fm = dev.miums.verifier.feed.FeedManager.get(ctx);
+            dev.miums.verifier.feed.FeedSessionRegistry.SnapshotResult feedSnap = fm.listActiveSessions("", "");
+            sb.append("## 5. Feed v1 标准化活跃会话（`content://dev.miums.provider.feed`）\n\n");
+            sb.append("- **protocolVersion**：`").append(dev.miums.verifier.feed.FeedProtocolV1.PROTOCOL_VERSION).append("`\n");
+            sb.append("- **latestSeq**：`").append(feedSnap.latestSeq).append("`\n");
+            sb.append("- **活跃会话数**：`").append(feedSnap.sessions.size()).append("`\n");
+            sb.append("- **缓存资产数**：`").append(fm.assets().assetCount()).append("`\n\n");
+            if (feedSnap.sessions.isEmpty()) {
+                sb.append("（当前无活跃标准化会话）\n\n");
+            } else {
+                for (dev.miums.verifier.feed.FeedEnvelope env : feedSnap.sessions) {
+                    sb.append("- `").append(env.templateType).append("` | `")
+                            .append(env.effectivePkg).append("` | `")
+                            .append(env.sessionKey).append("` | state=`")
+                            .append(env.lifecycle.state).append("` | assets=`")
+                            .append(env.assets.size()).append("` | ")
+                            .append(env.summary).append("\n");
+                }
+                sb.append("\n");
+            }
+        } catch (Throwable ignored) {
+        }
+
         return sb.toString();
     }
 

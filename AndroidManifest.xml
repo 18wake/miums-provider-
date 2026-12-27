@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.miums.verifier"
-    android:versionCode="6"
-    android:versionName="0.2.1">
+    android:versionCode="7"
+    android:versionName="0.3.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -12,6 +12,8 @@
         <package android:name="com.coloros.mcs" />
         <package android:name="com.heytap.mcs" />
         <package android:name="com.xiaomi.xmsf" />
+        <package android:name="com.heytap.health" />
+        <package android:name="dev.ohealth.bridge" />
     </queries>
 
     <application
@@ -39,6 +41,12 @@
         <provider
             android:name="dev.miums.verifier.provider.ControlProvider"
             android:authorities="dev.miums.verifier.control"
+            android:exported="true" />
+
+        <!-- MiUMS Feed Protocol v1 只读导出通道（仅允许本应用、root/shell、com.heytap.health 与 dev.ohealth.bridge） -->
+        <provider
+            android:name="dev.miums.verifier.provider.LiveFeedProvider"
+            android:authorities="dev.miums.provider.feed"
             android:exported="true" />
 
         <!-- 私有报告导出 Provider（仅用于系统分享授权读取 .md 文件） -->

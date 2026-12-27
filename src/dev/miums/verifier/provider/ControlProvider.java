@@ -10,6 +10,7 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.Process;
 
+import dev.miums.verifier.feed.FeedManager;
 import dev.miums.verifier.model.RegistryStore;
 import dev.miums.verifier.model.VerifierConfig;
 
@@ -89,7 +90,9 @@ public final class ControlProvider extends ContentProvider {
             String kind = extras != null ? extras.getString("kind", "") : "";
             boolean isMipushCaller = isSelf || RegistryStore.MIPUSH_PKG.equals(callerPkg);
             boolean isScopedThirdParty = focusCapOn
-                    && ("FOCUS_CAP_PROBE".equals(kind) || "LOCAL_FOCUS_NOTIFY".equals(kind));
+                    && ("FOCUS_CAP_PROBE".equals(kind)
+                    || "LOCAL_FOCUS_NOTIFY".equals(kind)
+                    || "LOCAL_FOCUS_CANCEL".equals(kind));
             if (!isMipushCaller && !isScopedThirdParty) {
                 return deny("mipush_or_focus_cap_only");
             }
@@ -97,10 +100,11 @@ public final class ControlProvider extends ContentProvider {
                 String targetPkg = isMipushCaller
                         ? nonEmptyOr(extras.getString("targetPkg", ""), RegistryStore.MIPUSH_PKG)
                         : nonEmptyOr(callerPkg, "unknown");
+                String evMethod = extras.getString("method", "");
                 RegistryStore.get(ctx).recordMipushEvent(
                         targetPkg,
                         kind,
-                        extras.getString("method", ""),
+                        evMethod,
                         extras.getString("tag", ""),
                         extras.getString("summary", ""),
                         extras.getString("rawPayload", ""),
@@ -114,6 +118,10 @@ public final class ControlProvider extends ContentProvider {
                         extras.getBoolean("isCancel", false),
                         extras.getInt("notificationId", 0)
                 );
+                try {
+                    FeedManager.get(ctx).ingestCh6FromControl(targetPkg, kind, evMethod, extras);
+                } catch (Throwable ignored) {
+                }
             }
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
@@ -127,7 +135,7 @@ public final class ControlProvider extends ContentProvider {
         if (METHOD_PING.equals(safeMethod)) {
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
-            out.putString("version", "0.2.1");
+            out.putString("version", "0.3.0");
             return out;
         }
         if (METHOD_REPORT_EVENT.equals(safeMethod)) {

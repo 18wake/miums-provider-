@@ -4,6 +4,11 @@ import android.app.Notification;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -11,6 +16,7 @@ import android.os.SystemClock;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -146,6 +152,27 @@ final class MiPushHooks {
                                                final String sessionKey,
                                                final boolean isCancel,
                                                final int notificationId) {
+        reportMipushEventAsync(targetPkg, kind, method, tag, summary, rawPayload, maskedRegId,
+                isRegEvent, isDownlinkEvent, isFocusHit, isPreserved, isProbe,
+                sessionKey, isCancel, notificationId, null);
+    }
+
+    private static void reportMipushEventAsync(final String targetPkg,
+                                               final String kind,
+                                               final String method,
+                                               final String tag,
+                                               final String summary,
+                                               final String rawPayload,
+                                               final String maskedRegId,
+                                               final boolean isRegEvent,
+                                               final boolean isDownlinkEvent,
+                                               final boolean isFocusHit,
+                                               final boolean isPreserved,
+                                               final boolean isProbe,
+                                               final String sessionKey,
+                                               final boolean isCancel,
+                                               final int notificationId,
+                                               final Bundle feedExtras) {
         final Context ctx = sAppCtx;
         if (ctx == null) {
             return;
@@ -170,6 +197,9 @@ final class MiPushHooks {
                     extras.putString("sessionKey", safe(sessionKey));
                     extras.putBoolean("isCancel", isCancel);
                     extras.putInt("notificationId", notificationId);
+                    if (feedExtras != null && !feedExtras.isEmpty()) {
+                        extras.putAll(feedExtras);
+                    }
                     ctx.getContentResolver().call(ControlProvider.URI,
                             ControlProvider.METHOD_REPORT_MIPUSH_EVENT, null, extras);
                 } catch (Throwable ignored) {
@@ -454,6 +484,38 @@ final class MiPushHooks {
                         payload.put("idStrategy", sid.idStrategy);
                         payload.put("postOwner", resLabel);
 
+                        Bundle feedExtras = new Bundle();
+                        String rawParam = meta.extra.get(FocusParamInspector.KEY_FOCUS_PARAM);
+                        String rawCustom = meta.extra.get(FocusParamInspector.KEY_FOCUS_PARAM_CUSTOM);
+                        if (rawParam != null && !rawParam.isEmpty()) {
+                            feedExtras.putString("rawFocusParam", rawParam);
+                        }
+                        if (rawCustom != null && !rawCustom.isEmpty()) {
+                            feedExtras.putString("rawFocusCustom", rawCustom);
+                        }
+                        feedExtras.putString("notifTitle", meta.title);
+                        feedExtras.putString("notifText", meta.description);
+                        feedExtras.putString("notifyIdStr", insp.notifyId.isEmpty()
+                                ? (meta.notifyId != 0 ? String.valueOf(meta.notifyId) : "")
+                                : insp.notifyId);
+                        feedExtras.putString("postOwner", resLabel);
+                        feedExtras.putBoolean("nativePostedToTarget", "PostedTarget".equals(resLabel));
+                        if (!insp.sanitizedPicSources.isEmpty()) {
+                            JSONObject ps = new JSONObject();
+                            for (Map.Entry<String, String> pe : insp.sanitizedPicSources.entrySet()) {
+                                ps.put(pe.getKey(), pe.getValue());
+                            }
+                            feedExtras.putString("picSourcesJson", ps.toString());
+                        }
+                        Bundle finalEx = findNotificationExtras(result, chain.getArg(4));
+                        if (finalEx != null) {
+                            Bundle pics = finalEx.getBundle(FocusParamInspector.KEY_FOCUS_PICS);
+                            Bundle bins = extractBoundedFocusPics(sAppCtx, pics);
+                            if (bins != null && !bins.isEmpty()) {
+                                feedExtras.putBundle("picBinaries", bins);
+                            }
+                        }
+
                         boolean inspected = finalInfo.optBoolean("extrasInspected", false);
                         boolean finalHasParam = finalInfo.optBoolean("finalExtrasHasFocusParam", false);
                         boolean finalHasPics = finalInfo.optBoolean("finalExtrasHasFocusPics", false);
@@ -470,7 +532,7 @@ final class MiPushHooks {
                                 + " | " + insp.summary;
                         reportMipushEventAsync(pkg, "FOCUS_PUBLISH", "notifPublish", tag,
                                 sum, payload.toString(), "", false, true, true, false, false,
-                                sid.sessionKey, insp.cancel, notifId);
+                                sid.sessionKey, insp.cancel, notifId, feedExtras);
                     } else {
                         JSONArray keysArr = new JSONArray();
                         for (String k : meta.extra.keySet()) {
@@ -866,6 +928,118 @@ final class MiPushHooks {
         } catch (Throwable ignored) {
         }
         return info;
+    }
+
+    private static Bundle findNotificationExtras(Object result, Object builderObj) {
+        try {
+            if (result != null) {
+                for (Class<?> c = result.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Field f : c.getDeclaredFields()) {
+                        if (!Modifier.isStatic(f.getModifiers())
+                                && Notification.class.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            Object nObj = f.get(result);
+                            if (nObj instanceof Notification && ((Notification) nObj).extras != null) {
+                                return ((Notification) nObj).extras;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            if (builderObj != null) {
+                for (Class<?> c = builderObj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Field f : c.getDeclaredFields()) {
+                        if (!Modifier.isStatic(f.getModifiers())
+                                && Bundle.class.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            Object bObj = f.get(builderObj);
+                            if (bObj instanceof Bundle) {
+                                return (Bundle) bObj;
+                            }
+                        }
+                    }
+                }
+                for (Class<?> c = builderObj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Method m : c.getDeclaredMethods()) {
+                        if (!Modifier.isStatic(m.getModifiers())
+                                && m.getParameterTypes().length == 0
+                                && Bundle.class.isAssignableFrom(m.getReturnType())) {
+                            try {
+                                m.setAccessible(true);
+                                Object bObj = m.invoke(builderObj);
+                                if (bObj instanceof Bundle) {
+                                    return (Bundle) bObj;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Bundle extractBoundedFocusPics(Context ctx, Bundle pics) {
+        if (pics == null || pics.isEmpty()) {
+            return null;
+        }
+        Bundle out = new Bundle();
+        int count = 0;
+        int totalBytes = 0;
+        try {
+            for (String key : pics.keySet()) {
+                if (key == null || key.isEmpty() || count >= 3 || totalBytes >= 65536) {
+                    break;
+                }
+                Object obj = pics.get(key);
+                Bitmap bmp = null;
+                if (obj instanceof Bitmap) {
+                    bmp = (Bitmap) obj;
+                } else if (obj instanceof Icon && ctx != null) {
+                    try {
+                        Drawable d = ((Icon) obj).loadDrawable(ctx);
+                        if (d instanceof BitmapDrawable) {
+                            bmp = ((BitmapDrawable) d).getBitmap();
+                        } else if (d != null) {
+                            int w = Math.max(1, Math.min(128, d.getIntrinsicWidth()));
+                            int h = Math.max(1, Math.min(128, d.getIntrinsicHeight()));
+                            Bitmap tmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                            Canvas c = new Canvas(tmp);
+                            d.setBounds(0, 0, w, h);
+                            d.draw(c);
+                            bmp = tmp;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (bmp == null || bmp.isRecycled()) {
+                    continue;
+                }
+                Bitmap scaled = bmp;
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                if (w > 128 || h > 128) {
+                    float ratio = Math.min(128f / Math.max(1, w), 128f / Math.max(1, h));
+                    scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * ratio)),
+                            Math.max(1, Math.round(h * ratio)), true);
+                }
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                if (!scaled.compress(Bitmap.CompressFormat.PNG, 90, bos)) {
+                    continue;
+                }
+                byte[] bytes = bos.toByteArray();
+                if (bytes.length > 0 && bytes.length <= 32768 && totalBytes + bytes.length <= 65536) {
+                    out.putByteArray(key, bytes);
+                    count++;
+                    totalBytes += bytes.length;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out.isEmpty() ? null : out;
     }
 
     private static final class MetaSnapshot {

@@ -14,6 +14,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
+import dev.miums.verifier.feed.FeedManager;
 import dev.miums.verifier.model.RegistryStore;
 
 /**
@@ -90,6 +91,10 @@ public final class SharedDataCentreProvider extends ContentProvider {
             }
 
             store.recordCh4Push(caller, target, key, serviceId, instanceId, isEnd, summary, raw, respText);
+            try {
+                FeedManager.get(ctx).ingestCh4Shared(caller, target, key, data, expired);
+            } catch (Throwable ignored) {
+            }
             return out;
         }
 

@@ -4,6 +4,28 @@
 
 ---
 
+## v0.3.0 (`versionCode=7`)
+
+### 新增与改进
+- **新增 `MiUMS Feed Protocol v1` 模块化输出层与只读导出端口（Phase 1）**：
+  - 纯 Java 8 零 Android 依赖协议契约（`src/dev/miums/verifier/feed/`）：`FeedProtocolV1`、`FeedEnvelope`（含 `Lifecycle` / `DedupHint` / `AssetRef` 及跨 JVM/Android 一致的空值安全 JSON 编解码）、`FeedNormalizer`（归一化 CH2/CH4/CH6 异构载荷至 6 类标准模块：`FOCUS_PROGRESS` / `FOCUS_ACCESS_CODE` / `FOCUS_TRAVEL` / `NAVI_TURN` / `NAVI_TRANSIT` / `FOCUS_GENERIC`）与 `FeedSessionRegistry`（LRU 并发活跃表 + 有序环形增量日志 + `notificationId`/`entityId`/`intentName` 二级索引 + TTL 自动淘汰 + 持久化恢复）。
+  - **高德 / 腾讯 / MiPush 协议统一归一化**：自动剥离 HTML 富文本、提取嵌套 `serviceId.map.default` / `serviceId.default`、将高德每帧变化的临时时间戳 ID 收敛为 `singleton_scene`、保留腾讯非纯数字 `distance` 引导文案（`distanceMeters=-1`）、支持 PNG/WebP/JPEG 魔数识别与 Base64 Data URI 解码。
+  - **内容寻址资产缓存（`AssetVault`）**：基于 SHA-256 前 16 位去重缓存二进制图标与图片（单文件 ≤ 512 KB，总容量 ≤ 8 MB，最多 64 文件）；`MiPushHooks` / `FocusCapHooks` 有界提取焦点图（单次 ≤ 3 张、≤ 128px、单图 ≤ 32 KB、总计 ≤ 64 KB）并通过 `LiveFeedProvider.openFile()` 以只读 `ParcelFileDescriptor` 零拷贝分发。
+  - **独立导出端口（`LiveFeedProvider`）**：`content://dev.miums.provider.feed`（严格与 `ControlProvider` 隔离），基于 UID + 包名白名单仅放行自身 UID、root/shell、`com.heytap.health` 与 `dev.ohealth.bridge`；提供 `ping` / `getCapabilities` / `getEventsSince` / `listActiveSessions` / `getSession` RPC 与 `/sessions` `notifyChange` + 无隐私载荷 `ACTION_FEED_CHANGED` 唤醒广播。
+  - **本地焦点取消闭环**：`FocusCapHooks` 新增只读 `NotificationManager.cancel(String, int)` 与 `cancel(int)` 观测，通过 `ControlProvider` 放行的 `LOCAL_FOCUS_CANCEL` 及时关闭本地焦点会话。
+  - **UI 与报告**：新增 `Feed v1` 环境状态行与「标准化卡片队列 (Feed v1)」卡片（点击可查看/复制标准 JSON），`清空记录` 同步清理 Feed 队列与资产缓存，Markdown 报告新增第 5 节 Feed v1 活跃会话汇总，「通道自检」新增第 7 项（并发多单 + 增量游标 + `openFile` PNG 资产流 + 精准取消隔离）。
+- **新增双端协议规范文档**：[`docs/08_feed_protocol_v1.md`](docs/08_feed_protocol_v1.md)，明确与 `OHealthBridge` `experiment/only_miums` 对接约定（单槽位官方卡同 App 第 2 笔并发溢出至 4 槽位兼容卡 `536878999`、`FILL_GAP` / `PREFER_PROVIDER` 防重仲裁及联合孤儿卡对账）。
+
+### 测试状态
+- **已验证（构建 / 主机单测 / 静态字节码校验）**：
+  - `bash build.sh` 构建与签名一致性校验通过（`versionCode=7`, `versionName=0.3.0`，与 `v0.1.2`–`v0.2.1` 同一本地测试证书 SHA-256 `38ed017d...f4cf67d7`）。
+  - 主机侧 JVM 单元测试 `TestFeedProtocolV1`（`ALL_FEED_V1_UNIT_TESTS_PASSED`）、`TestFocusParamInspector`（`ALL_CH6_UNIT_TESTS_PASSED`）与 `TestProtoWireInspector`（`ALL_CH5_UNIT_TESTS_PASSED`）全部通过。
+  - `arm64-v8a_normal_xmsf_v1.1.5_release.apk` 静态锚点校验：`10/10` 唯一匹配；Manifest 校验确认导出 `dev.miums.provider.feed` 且无 `miui.statusbar.notification.public` 冲突。
+- **待实机验证**：
+  - 真机「通道自检 #7」、真实 MiPush 多订单并发与图标 `AssetVault` 抓取、以及 Phase 2 `OHealthBridge`（`experiment/only_miums`）接收端联调。
+
+---
+
 ## v0.2.1 (`versionCode=6`)
 
 ### 修复与改进

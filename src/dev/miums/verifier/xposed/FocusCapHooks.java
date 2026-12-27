@@ -5,6 +5,11 @@ import android.app.NotificationManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,6 +18,7 @@ import android.provider.Settings;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -269,7 +275,8 @@ final class FocusCapHooks {
     }
 
     private static int hookNotificationManager() {
-        return Xp.hookMethod(NotificationManager.class, "notify",
+        int hooked = 0;
+        if (Xp.hookMethod(NotificationManager.class, "notify",
                 new Class<?>[]{String.class, int.class, Notification.class},
                 new Xp.MethodHook() {
                     @Override
@@ -313,15 +320,145 @@ final class FocusCapHooks {
                             payload.put("notificationId", notifId);
                             payload.put("focus", new JSONObject(insp.rawJson));
 
+                            Bundle feedExtras = new Bundle();
+                            feedExtras.putString("rawFocusParam", focusParam == null ? "" : focusParam);
+                            feedExtras.putString("rawFocusCustom", focusCustom == null ? "" : focusCustom);
+                            feedExtras.putString("notifTitle", nTitle);
+                            feedExtras.putString("notifText", nText);
+                            feedExtras.putString("postOwner", "local");
+                            feedExtras.putBoolean("nativePostedToTarget", true);
+                            feedExtras.putInt("notificationId", notifId);
+                            Bundle bins = extractBoundedFocusPics(sAppCtx, pics);
+                            if (bins != null && !bins.isEmpty()) {
+                                feedExtras.putBundle("picBinaries", bins);
+                            }
+
                             String eventTag = insp.scene.isEmpty() ? insp.protocolShape : insp.scene;
                             String sum = "local notify id=" + notifId + " | " + insp.summary;
                             reportEventAsync("LOCAL_FOCUS_NOTIFY", "NotificationManager.notify",
-                                    eventTag, sum, payload.toString(), true, false);
+                                    eventTag, sum, payload.toString(), true, false, false, notifId, feedExtras);
                         } catch (Throwable ignored) {
                         }
                         return PROCEED;
                     }
-                }) ? 1 : 0;
+                })) {
+            hooked++;
+        }
+
+        if (Xp.hookMethod(NotificationManager.class, "cancel",
+                new Class<?>[]{String.class, int.class},
+                new Xp.MethodHook() {
+                    @Override
+                    protected Object before(XposedInterface.Chain chain) {
+                        try {
+                            if (!currentConfig().mipushSpoofFocusCap) {
+                                return PROCEED;
+                            }
+                            String tag = (chain.getArg(0) instanceof String) ? (String) chain.getArg(0) : "";
+                            int notifId = (chain.getArg(1) instanceof Integer) ? (Integer) chain.getArg(1) : 0;
+                            if (notifId != 0) {
+                                JSONObject payload = new JSONObject();
+                                payload.put("packageName", sPkg);
+                                payload.put("notificationTag", tag);
+                                payload.put("notificationId", notifId);
+                                reportEventAsync("LOCAL_FOCUS_CANCEL", "NotificationManager.cancel",
+                                        "id=" + notifId, "local cancel id=" + notifId,
+                                        payload.toString(), false, false, true, notifId, null);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        return PROCEED;
+                    }
+                })) {
+            hooked++;
+        }
+
+        if (Xp.hookMethod(NotificationManager.class, "cancel",
+                new Class<?>[]{int.class},
+                new Xp.MethodHook() {
+                    @Override
+                    protected Object before(XposedInterface.Chain chain) {
+                        try {
+                            if (!currentConfig().mipushSpoofFocusCap) {
+                                return PROCEED;
+                            }
+                            int notifId = (chain.getArg(0) instanceof Integer) ? (Integer) chain.getArg(0) : 0;
+                            if (notifId != 0) {
+                                JSONObject payload = new JSONObject();
+                                payload.put("packageName", sPkg);
+                                payload.put("notificationId", notifId);
+                                reportEventAsync("LOCAL_FOCUS_CANCEL", "NotificationManager.cancel",
+                                        "id=" + notifId, "local cancel id=" + notifId,
+                                        payload.toString(), false, false, true, notifId, null);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        return PROCEED;
+                    }
+                })) {
+            hooked++;
+        }
+        return hooked;
+    }
+
+    private static Bundle extractBoundedFocusPics(Context ctx, Bundle pics) {
+        if (pics == null || pics.isEmpty()) {
+            return null;
+        }
+        Bundle out = new Bundle();
+        int count = 0;
+        int totalBytes = 0;
+        try {
+            for (String key : pics.keySet()) {
+                if (key == null || key.isEmpty() || count >= 3 || totalBytes >= 65536) {
+                    break;
+                }
+                Object obj = pics.get(key);
+                Bitmap bmp = null;
+                if (obj instanceof Bitmap) {
+                    bmp = (Bitmap) obj;
+                } else if (obj instanceof Icon && ctx != null) {
+                    try {
+                        Drawable d = ((Icon) obj).loadDrawable(ctx);
+                        if (d instanceof BitmapDrawable) {
+                            bmp = ((BitmapDrawable) d).getBitmap();
+                        } else if (d != null) {
+                            int w = Math.max(1, Math.min(128, d.getIntrinsicWidth()));
+                            int h = Math.max(1, Math.min(128, d.getIntrinsicHeight()));
+                            Bitmap tmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                            Canvas c = new Canvas(tmp);
+                            d.setBounds(0, 0, w, h);
+                            d.draw(c);
+                            bmp = tmp;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (bmp == null || bmp.isRecycled()) {
+                    continue;
+                }
+                Bitmap scaled = bmp;
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                if (w > 128 || h > 128) {
+                    float ratio = Math.min(128f / Math.max(1, w), 128f / Math.max(1, h));
+                    scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * ratio)),
+                            Math.max(1, Math.round(h * ratio)), true);
+                }
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                if (!scaled.compress(Bitmap.CompressFormat.PNG, 90, bos)) {
+                    continue;
+                }
+                byte[] bytes = bos.toByteArray();
+                if (bytes.length > 0 && bytes.length <= 32768 && totalBytes + bytes.length <= 65536) {
+                    out.putByteArray(key, bytes);
+                    count++;
+                    totalBytes += bytes.length;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out.isEmpty() ? null : out;
     }
 
     private static void reportProbeThrottled(String api, boolean spoofed, String originalVal, String returnedVal) {
@@ -372,6 +509,14 @@ final class FocusCapHooks {
     private static void reportEventAsync(final String kind, final String method, final String tag,
                                          final String summary, final String rawPayload,
                                          final boolean isFocusHit, final boolean isProbe) {
+        reportEventAsync(kind, method, tag, summary, rawPayload, isFocusHit, isProbe, false, 0, null);
+    }
+
+    private static void reportEventAsync(final String kind, final String method, final String tag,
+                                         final String summary, final String rawPayload,
+                                         final boolean isFocusHit, final boolean isProbe,
+                                         final boolean isCancel, final int notificationId,
+                                         final Bundle feedExtras) {
         final Context ctx = sAppCtx;
         if (ctx == null) {
             return;
@@ -393,6 +538,11 @@ final class FocusCapHooks {
                     extras.putBoolean("isFocusHit", isFocusHit);
                     extras.putBoolean("isPreserved", false);
                     extras.putBoolean("isProbe", isProbe);
+                    extras.putBoolean("isCancel", isCancel);
+                    extras.putInt("notificationId", notificationId);
+                    if (feedExtras != null && !feedExtras.isEmpty()) {
+                        extras.putAll(feedExtras);
+                    }
                     ctx.getContentResolver().call(ControlProvider.URI,
                             ControlProvider.METHOD_REPORT_MIPUSH_EVENT, null, extras);
                 } catch (Throwable ignored) {

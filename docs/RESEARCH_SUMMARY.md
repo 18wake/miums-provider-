@@ -106,4 +106,5 @@ OPPO 流体云并非只有“App 集成 SDK 在 UMS 注册并回调”这一条�
 | `MiUmsVerifier v0.2.0` CH6 HyperOS 基线实测（`SCANNED 10/10 66ms`、捕获淘宝闪购 `param_v2` + 8 图、`PostedTarget`、`isMiui=1`） | 实机验证（Xiaomi HyperOS） | ✅ 已实测通过 |
 | `MiUmsVerifier v0.2.1` `builder.mExtras` 验真、`FOCUS_PLAN` 图片口径、多应用/多订单并发 `sessionKey` 及取消清理 | 实机验证 | ⏳ 待实机复测 |
 | 非小米 / 类原生（`isMiui=2`）`FOCUS_PRESERVED` 保留透传与 `FocusCapHooks` 虚拟能力探测 | 实机验证 | ⏳ 待非小米/类原生设备实测 |
-| `OHealthBridge` 合入 `CH2`/`CH4`/`CH6` 适配 | 主工程开发 | ⏸ 暂缓（本阶段严格保持 `OHealthBridge` 零修改） |
+| `MiUmsVerifier v0.3.0` `MiUMS Feed Protocol v1` 模块化输出层与 `dev.miums.provider.feed` 导出端口 | 构建 / 主机单测 | ✅ 已验证通过（待实机自检 #7 与联调） |
+| `OHealthBridge`（`experiment/only_miums`）接入 Feed v1 接收端（Phase 2，单槽位并发溢出至 `536878999`） | 主工程开发 | ⏳ 待推进（Phase 1 保持 `OHealthBridge` 零修改，详见 `08_feed_protocol_v1.md`） |

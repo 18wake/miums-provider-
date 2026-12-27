@@ -50,6 +50,10 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 
+import dev.miums.verifier.feed.FeedEnvelope;
+import dev.miums.verifier.feed.FeedManager;
+import dev.miums.verifier.feed.FeedProtocolV1;
+import dev.miums.verifier.feed.FeedSessionRegistry;
 import dev.miums.verifier.model.RegistryStore;
 import dev.miums.verifier.model.VerifierConfig;
 import dev.miums.verifier.provider.ControlProvider;
@@ -61,7 +65,7 @@ import dev.miums.verifier.provider.SharedDataCentreProvider;
  * Pure Android SDK manager UI for standalone MiUmsVerifier.
  * Zero AndroidX dependencies, clean Material-like card layout.
  */
-public final class MainActivity extends Activity implements RegistryStore.Listener {
+public final class MainActivity extends Activity implements RegistryStore.Listener, FeedManager.Listener {
 
     private static final int COLOR_BG = Color.parseColor("#F3F5F9");
     private static final int COLOR_CARD = Color.WHITE;
@@ -99,6 +103,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private final SimpleDateFormat mTimeFmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
 
     private RegistryStore mStore;
+    private FeedManager mFeed;
     private String mFilter = FILTER_ALL;
 
     private TextView mEnvAmapText;
@@ -108,11 +113,14 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private TextView mEnvFocusProtoText;
     private TextView mEnvCh2Text;
     private TextView mEnvCh4Text;
+    private TextView mEnvFeedText;
     private TextView mEnvAmapHookText;
     private TextView mEnvTmapHookText;
     private TextView mEnvOpushHookText;
     private TextView mEnvMipushHookText;
     private LinearLayout mAppsContainer;
+    private LinearLayout mFeedSessionsContainer;
+    private TextView mFeedCountText;
     private LinearLayout mEventsContainer;
     private TextView mModeHintText;
     private TextView mEventsCountText;
@@ -131,6 +139,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         mStore = RegistryStore.get(this);
+        mFeed = FeedManager.get(this);
         getWindow().setStatusBarColor(COLOR_PRIMARY_DARK);
         setContentView(buildContentView());
         renderAll();
@@ -140,17 +149,24 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     protected void onResume() {
         super.onResume();
         mStore.addListener(this);
+        mFeed.addListener(this);
         renderAll();
     }
 
     @Override
     protected void onPause() {
         mStore.removeListener(this);
+        mFeed.removeListener(this);
         super.onPause();
     }
 
     @Override
     public void onRegistryChanged() {
+        renderAll();
+    }
+
+    @Override
+    public void onFeedChanged() {
         renderAll();
     }
 
@@ -173,7 +189,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         header.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("v0.2.1 · 独立验证包 · 地图(CH2/CH4) · OPush(CH5) · MiPush超级岛(CH6)");
+        sub.setText("v0.3.0 · 独立提供方 · 地图(CH2/CH4) · OPush(CH5) · MiPush(CH6) · Feed协议v1");
         sub.setTextColor(Color.parseColor("#DBEAFE"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         sub.setPadding(0, dp(3), 0, 0);
@@ -194,16 +210,19 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         // 1. Environment & Authority Ownership Card
         content.addView(buildEnvCard());
 
-        // 2. App Registration Detector Card
+        // 2. Standardized Feed v1 Queue Card
+        content.addView(buildFeedSessionsCard());
+
+        // 3. App Registration Detector Card
         content.addView(buildAppsCard());
 
-        // 3. Dual-Mode LSPosed Control Card
+        // 4. Dual-Mode LSPosed Control Card
         content.addView(buildHooksCard());
 
-        // 4. Action Bar
+        // 5. Action Bar
         content.addView(buildActionsCard());
 
-        // 5. Live Callback Stream
+        // 6. Live Callback Stream
         content.addView(buildEventsCard());
 
         return root;
@@ -220,6 +239,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         mEnvFocusProtoText = makeInfoRow();
         mEnvCh2Text = makeInfoRow();
         mEnvCh4Text = makeInfoRow();
+        mEnvFeedText = makeInfoRow();
         mEnvAmapHookText = makeInfoRow();
         mEnvAmapHookText.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -256,10 +276,37 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         card.addView(mEnvFocusProtoText);
         card.addView(mEnvCh2Text);
         card.addView(mEnvCh4Text);
+        card.addView(mEnvFeedText);
         card.addView(mEnvAmapHookText);
         card.addView(mEnvTmapHookText);
         card.addView(mEnvOpushHookText);
         card.addView(mEnvMipushHookText);
+        return card;
+    }
+
+    private View buildFeedSessionsCard() {
+        LinearLayout card = makeCard();
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = makeCardTitle("标准化卡片队列 (Feed v1)");
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mFeedCountText = new TextView(this);
+        mFeedCountText.setTextColor(COLOR_SUB);
+        mFeedCountText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        head.addView(mFeedCountText);
+        card.addView(head);
+
+        TextView hint = new TextView(this);
+        hint.setText("导出端口: " + FeedProtocolV1.URI_BASE + "（点击条目查看标准 JSON）");
+        hint.setTextColor(COLOR_SUB);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hint.setPadding(0, 0, 0, dp(6));
+        card.addView(hint);
+
+        mFeedSessionsContainer = new LinearLayout(this);
+        mFeedSessionsContainer.setOrientation(LinearLayout.VERTICAL);
+        card.addView(mFeedSessionsContainer);
         return card;
     }
 
@@ -480,7 +527,8 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
             @Override
             public void onClick(View v) {
                 mStore.clearAll();
-                Toast.makeText(MainActivity.this, "已清空记录", Toast.LENGTH_SHORT).show();
+                mFeed.clearAll();
+                Toast.makeText(MainActivity.this, "已清空记录与 Feed 队列", Toast.LENGTH_SHORT).show();
             }
         }), btnLp(false));
         card.addView(row3, r3lp);
@@ -548,6 +596,7 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
     private void renderAll() {
         RegistryStore.Snapshot snap = mStore.snapshot();
         renderEnv(snap);
+        renderFeedSessions();
         updateModeBanner();
         updateFilterTabs();
         renderApps(snap.apps);
@@ -582,6 +631,17 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 IntelligentIntentProvider.AUTHORITY);
         renderAuthorityRow(mEnvCh4Text, "通道 4 (sharedDataCentre)",
                 SharedDataCentreProvider.AUTHORITY);
+        ProviderInfo feedPi = getPackageManager().resolveContentProvider(FeedProtocolV1.AUTHORITY, 0);
+        if (feedPi != null && getPackageName().equals(feedPi.packageName)) {
+            mEnvFeedText.setText("✓ Feed v1 (" + FeedProtocolV1.AUTHORITY + "): 活跃会话 "
+                    + mFeed.activeCount() + " · 资产 " + mFeed.assets().assetCount()
+                    + " · seq=" + mFeed.currentSeq());
+            mEnvFeedText.setTextColor(COLOR_OK);
+        } else {
+            mEnvFeedText.setText("✗ Feed v1 (" + FeedProtocolV1.AUTHORITY + "): "
+                    + (feedPi == null ? "未注册" : ("被 " + feedPi.packageName + " 占用")));
+            mEnvFeedText.setTextColor(COLOR_ERR);
+        }
 
         RegistryStore.HookStatus amapHs = snap.getHookStatus(RegistryStore.AMAP_PKG);
         mLastAmapTargetsJson = amapHs.targetsJson;
@@ -602,6 +662,116 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
         mLastMipushTargetsJson = mipushHs.targetsJson;
         mLastMipushDexKitStatus = mipushHs.dexKitStatus;
         renderHeartbeatRow(mEnvMipushHookText, "MiPush", mipushHs);
+    }
+
+    private void renderFeedSessions() {
+        mFeedSessionsContainer.removeAllViews();
+        FeedSessionRegistry.SnapshotResult snap = mFeed.listActiveSessions("", "");
+        mFeedCountText.setText(snap.sessions.size() + " 条 · seq=" + snap.latestSeq);
+        if (snap.sessions.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无活跃标准化会话。可点击「通道自检」验证多单并发与资产流。");
+            empty.setTextColor(COLOR_SUB);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            empty.setPadding(dp(4), dp(8), dp(4), dp(8));
+            mFeedSessionsContainer.addView(empty);
+            return;
+        }
+        int limit = Math.min(20, snap.sessions.size());
+        for (int i = 0; i < limit; i++) {
+            mFeedSessionsContainer.addView(buildFeedSessionRow(snap.sessions.get(i)));
+            if (i < limit - 1) {
+                mFeedSessionsContainer.addView(makeDivider());
+            }
+        }
+    }
+
+    private View buildFeedSessionRow(final FeedEnvelope env) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(4), dp(8), dp(4), dp(8));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showFeedSessionDialog(env);
+            }
+        });
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView pill = new TextView(this);
+        pill.setText(env.templateType);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        pill.setPadding(dp(6), dp(2), dp(6), dp(2));
+        if (FeedProtocolV1.TPL_FOCUS_PROGRESS.equals(env.templateType)
+                || FeedProtocolV1.TPL_FOCUS_ACCESS_CODE.equals(env.templateType)) {
+            pill.setTextColor(COLOR_CH6_FOCUS);
+            pill.setBackground(roundRect(COLOR_CH6_FOCUS_BG, 6));
+        } else if (FeedProtocolV1.TPL_NAVI_TURN.equals(env.templateType)
+                || FeedProtocolV1.TPL_NAVI_TRANSIT.equals(env.templateType)) {
+            pill.setTextColor(COLOR_INFO);
+            pill.setBackground(roundRect(COLOR_INFO_BG, 6));
+        } else if (FeedProtocolV1.TPL_FOCUS_TRAVEL.equals(env.templateType)) {
+            pill.setTextColor(COLOR_FLUID);
+            pill.setBackground(roundRect(COLOR_FLUID_BG, 6));
+        } else {
+            pill.setTextColor(COLOR_CH5);
+            pill.setBackground(roundRect(COLOR_CH5_BG, 6));
+        }
+        top.addView(pill);
+
+        TextView pkgTv = new TextView(this);
+        pkgTv.setText("  " + env.effectivePkg + " · " + env.lifecycle.state
+                + (env.assets.isEmpty() ? "" : (" · 资产 " + env.assets.size())));
+        pkgTv.setTextColor(COLOR_TEXT);
+        pkgTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        pkgTv.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(pkgTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(top);
+
+        TextView keyTv = new TextView(this);
+        keyTv.setText(env.sessionKey);
+        keyTv.setTextColor(COLOR_SUB);
+        keyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        keyTv.setTypeface(Typeface.MONOSPACE);
+        keyTv.setPadding(0, dp(2), 0, 0);
+        row.addView(keyTv);
+
+        if (!env.summary.isEmpty()) {
+            TextView sumTv = new TextView(this);
+            sumTv.setText(env.summary);
+            sumTv.setTextColor(COLOR_TEXT);
+            sumTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            sumTv.setPadding(0, dp(2), 0, 0);
+            row.addView(sumTv);
+        }
+        return row;
+    }
+
+    private void showFeedSessionDialog(FeedEnvelope env) {
+        final String fullText = prettyJson(env.toJson().toString());
+        ScrollView sv = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(fullText);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(16), dp(12), dp(16), dp(12));
+        sv.addView(tv);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Feed v1 会话详情")
+                .setView(sv)
+                .setPositiveButton("复制 JSON", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        copyText("MiUMS Feed Envelope", fullText);
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     private String queryAppVersion(String pkg) {
@@ -1276,6 +1446,105 @@ public final class MainActivity extends Activity implements RegistryStore.Listen
                 } catch (Throwable t) {
                     allOk = false;
                     sb.append("✗ CH6 reportMipushEvent 异常: ").append(t.getMessage()).append('\n');
+                }
+
+                // 7. Feed v1 export provider + concurrent multi-order + asset streaming
+                try {
+                    Uri feedUri = Uri.parse(FeedProtocolV1.URI_BASE);
+                    Bundle caps = cr.call(feedUri, FeedProtocolV1.METHOD_GET_CAPABILITIES, null, null);
+                    boolean capsOk = caps != null && caps.getBoolean("ok", false)
+                            && caps.getInt("protocolVersion", 0) == FeedProtocolV1.PROTOCOL_VERSION;
+                    long seqBefore = caps != null ? caps.getLong("currentSeq", 0L) : 0L;
+
+                    String mockPkg = "com.example.feed.selftest";
+                    byte[] png1x1 = new byte[]{
+                            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+                            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+                            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, (byte) 0xC4,
+                            (byte) 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+                            0x54, 0x78, (byte) 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+                            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, (byte) 0xB4, 0x00,
+                            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, (byte) 0xAE,
+                            0x42, 0x60, (byte) 0x82
+                    };
+
+                    Bundle binsA = new Bundle();
+                    binsA.putByteArray("miui.focus.pic_app_icon", png1x1);
+                    String paramA = new JSONObject().put("param_v2", new JSONObject()
+                            .put("scene", "foodDelivery").put("orderId", "feed_st_A")
+                            .put("baseInfo", new JSONObject().put("title", "自检订单A"))).toString();
+                    String paramB = new JSONObject().put("param_v2", new JSONObject()
+                            .put("scene", "foodDelivery").put("orderId", "feed_st_B")
+                            .put("baseInfo", new JSONObject().put("title", "自检订单B"))).toString();
+
+                    Bundle evA = new Bundle();
+                    evA.putString("rawFocusParam", paramA);
+                    evA.putInt("notificationId", 9001);
+                    evA.putBundle("picBinaries", binsA);
+                    mFeed.ingestCh6FromControl(mockPkg, "FOCUS_PUBLISH", "selfTest", evA);
+
+                    Bundle evB = new Bundle();
+                    evB.putString("rawFocusParam", paramB);
+                    evB.putInt("notificationId", 9002);
+                    mFeed.ingestCh6FromControl(mockPkg, "FOCUS_PUBLISH", "selfTest", evB);
+
+                    Bundle listArgs = new Bundle();
+                    listArgs.putString("pkg", mockPkg);
+                    Bundle listRes = cr.call(feedUri, FeedProtocolV1.METHOD_LIST_ACTIVE_SESSIONS, null, listArgs);
+                    JSONArray sessions = new JSONArray(listRes != null ? listRes.getString("sessionsJson", "[]") : "[]");
+                    boolean bothActive = sessions.length() == 2;
+                    String assetUri = "";
+                    for (int i = 0; i < sessions.length(); i++) {
+                        JSONObject s = sessions.getJSONObject(i);
+                        if (s.optString("sessionKey", "").contains("feed_st_A")) {
+                            JSONObject mainIcon = s.optJSONObject("assets") != null
+                                    ? s.optJSONObject("assets").optJSONObject(FeedProtocolV1.ASSET_MAIN_ICON) : null;
+                            if (mainIcon != null) {
+                                assetUri = mainIcon.optString("uri", "");
+                            }
+                        }
+                    }
+
+                    Bundle deltaArgs = new Bundle();
+                    deltaArgs.putLong("sinceSeq", seqBefore);
+                    Bundle deltaRes = cr.call(feedUri, FeedProtocolV1.METHOD_GET_EVENTS_SINCE, null, deltaArgs);
+                    JSONArray deltaArr = new JSONArray(deltaRes != null ? deltaRes.getString("eventsJson", "[]") : "[]");
+                    boolean deltaOk = deltaArr.length() >= 2 && deltaRes != null && !deltaRes.getBoolean("resetRequired", true);
+
+                    boolean assetOk = false;
+                    if (!assetUri.isEmpty()) {
+                        try (android.os.ParcelFileDescriptor pfd = cr.openFileDescriptor(Uri.parse(assetUri), "r");
+                             java.io.FileInputStream fis = new java.io.FileInputStream(pfd.getFileDescriptor())) {
+                            byte[] buf = new byte[png1x1.length];
+                            int read = fis.read(buf);
+                            assetOk = (read == png1x1.length && Arrays.equals(buf, png1x1));
+                        }
+                    }
+
+                    // Cancel only order A and ensure order B remains active.
+                    Bundle cancelA = new Bundle();
+                    cancelA.putInt("notificationId", 9001);
+                    mFeed.ingestCh6FromControl(mockPkg, "FOCUS_CANCEL", "selfTest", cancelA);
+                    Bundle afterCancelA = cr.call(feedUri, FeedProtocolV1.METHOD_LIST_ACTIVE_SESSIONS, null, listArgs);
+                    JSONArray leftArr = new JSONArray(afterCancelA != null ? afterCancelA.getString("sessionsJson", "[]") : "[]");
+                    boolean cancelIsolated = leftArr.length() == 1
+                            && leftArr.getJSONObject(0).optString("sessionKey", "").contains("feed_st_B");
+
+                    // Clean up order B so no test sessions linger.
+                    Bundle cancelB = new Bundle();
+                    cancelB.putInt("notificationId", 9002);
+                    mFeed.ingestCh6FromControl(mockPkg, "FOCUS_CANCEL", "selfTest", cancelB);
+
+                    boolean ok = capsOk && bothActive && deltaOk && assetOk && cancelIsolated;
+                    sb.append(ok ? "✓" : "✗").append(" Feed v1 导出端口 (并发/增量/资产流): ")
+                            .append(ok ? "通过" : ("caps=" + capsOk + " both=" + bothActive
+                                    + " delta=" + deltaOk + " asset=" + assetOk + " iso=" + cancelIsolated))
+                            .append('\n');
+                    allOk &= ok;
+                } catch (Throwable t) {
+                    allOk = false;
+                    sb.append("✗ Feed v1 导出端口异常: ").append(t.getMessage()).append('\n');
                 }
 
                 final boolean finalOk = allOk;

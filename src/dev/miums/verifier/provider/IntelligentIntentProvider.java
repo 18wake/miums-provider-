@@ -15,6 +15,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
+import dev.miums.verifier.feed.FeedManager;
 import dev.miums.verifier.model.RegistryStore;
 
 /**
@@ -50,10 +51,10 @@ public final class IntelligentIntentProvider extends ContentProvider {
             return handleQueryFeature(store, caller, arg, extras);
         }
         if ("shareIntent".equals(safeMethod)) {
-            return handleShareIntent(store, caller, extras);
+            return handleShareIntent(ctx, store, caller, extras);
         }
         if ("deleteIntent".equals(safeMethod) || "deleteEntity".equals(safeMethod)) {
-            return handleDelete(store, caller, safeMethod, extras);
+            return handleDelete(ctx, store, caller, safeMethod, extras);
         }
         if ("getSid".equals(safeMethod)) {
             return handleGetSid(store, caller, extras);
@@ -124,7 +125,7 @@ public final class IntelligentIntentProvider extends ContentProvider {
         return out;
     }
 
-    private Bundle handleShareIntent(RegistryStore store, String caller, Bundle extras) {
+    private Bundle handleShareIntent(Context ctx, RegistryStore store, String caller, Bundle extras) {
         String intentData = extras != null ? extras.getString("intentData") : null;
         String resp = "{\"code\":0,\"message\":\"success\"}";
 
@@ -154,6 +155,12 @@ public final class IntelligentIntentProvider extends ContentProvider {
         }
 
         store.recordCh2Share(caller, intentName, serviceId, entityId, summary, raw, resp);
+        if (intentData != null && !intentData.isEmpty()) {
+            try {
+                FeedManager.get(ctx).ingestCh2Share(caller, intentData);
+            } catch (Throwable ignored) {
+            }
+        }
 
         Bundle out = new Bundle();
         out.putString("result", resp);
@@ -202,7 +209,7 @@ public final class IntelligentIntentProvider extends ContentProvider {
         return "null".equals(s) ? "" : s;
     }
 
-    private Bundle handleDelete(RegistryStore store, String caller, String method, Bundle extras) {
+    private Bundle handleDelete(Context ctx, RegistryStore store, String caller, String method, Bundle extras) {
         String intentName = extras != null ? extras.getString("intentName") : "";
         ArrayList<String> ids = null;
         if (extras != null) {
@@ -216,6 +223,10 @@ public final class IntelligentIntentProvider extends ContentProvider {
         String summary = "intent=" + (intentName == null ? "" : intentName)
                 + " ids=" + (ids == null ? "[]" : ids.toString());
         store.recordCh2Delete(caller, method, intentName, ids, summary, raw, resp);
+        try {
+            FeedManager.get(ctx).ingestCh2Delete(caller, intentName, ids);
+        } catch (Throwable ignored) {
+        }
 
         Bundle out = new Bundle();
         out.putString("result", resp);
