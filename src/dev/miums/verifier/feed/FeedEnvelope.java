@@ -267,6 +267,23 @@ public final class FeedEnvelope {
                 lifecycle, dedupHint, payload, merged, summary);
     }
 
+    public FeedEnvelope withPreservedPostTime(long originalPostTimeMs) {
+        if (originalPostTimeMs <= 0L
+                || (lifecycle.postTimeMs > 0L && originalPostTimeMs >= lifecycle.postTimeMs)) {
+            return this;
+        }
+        Lifecycle nextLifecycle = new Lifecycle(
+                lifecycle.state,
+                lifecycle.sequence,
+                originalPostTimeMs,
+                lifecycle.updatedAtMs,
+                lifecycle.ttlMs
+        );
+        return new FeedEnvelope(protocolVersion, eventSeq, eventType, sourceChannel, hostPkg,
+                effectivePkg, sessionKey, idStrategy, templateType, serviceIdHint,
+                nextLifecycle, dedupHint, payload, assets, summary);
+    }
+
     public FeedEnvelope asRemoved(long nowMs, String reason) {
         Lifecycle nextLifecycle = new Lifecycle(
                 FeedProtocolV1.STATE_CANCELLED,

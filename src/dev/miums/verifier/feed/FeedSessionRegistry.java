@@ -78,6 +78,9 @@ public final class FeedSessionRegistry {
             FeedEnvelope prev = mActiveSessions.remove(envelope.sessionKey);
             if (prev != null) {
                 unindexLocked(prev);
+                if (prev.lifecycle.postTimeMs > 0L) {
+                    envelope = envelope.withPreservedPostTime(prev.lifecycle.postTimeMs);
+                }
                 if (FeedProtocolV1.CH_CH2_INTENT.equals(envelope.sourceChannel)
                         && !envelope.assets.containsKey(FeedProtocolV1.ASSET_TURN_ICON)
                         && !envelope.payload.optBoolean("isNavigationIconChanged", false)) {

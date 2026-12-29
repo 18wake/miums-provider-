@@ -71,10 +71,13 @@ public final class FeedProtocolV1 {
 
     // Defaults and bounds.
     public static final long DEFAULT_TTL_NAVI_MS = 120_000L;
-    public static final long DEFAULT_TTL_FOCUS_MS = 1_800_000L;
+    public static final long DEFAULT_TTL_TRANSIT_MS = 600_000L;
+    public static final long DEFAULT_TTL_DELIVERED_MS = 300_000L;
+    public static final long DEFAULT_TTL_FOCUS_MS = 7_200_000L;
+    public static final long DEFAULT_TTL_LONG_FOCUS_MS = 43_200_000L;
     public static final long DEFAULT_TTL_TERMINAL_MS = 5_000L;
     public static final long MIN_TTL_MS = 10_000L;
-    public static final long MAX_TTL_MS = 7_200_000L;
+    public static final long MAX_TTL_MS = 43_200_000L;
 
     public static final int MAX_EVENT_LOG = 128;
     public static final int MAX_ACTIVE_SESSIONS = 64;

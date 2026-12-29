@@ -77,7 +77,7 @@ public final class FeedNormalizer {
         String sequence = "";
         boolean cancel = false;
         boolean updatable = false;
-        int timeoutSec = 0;
+        int timeoutMin = 0;
 
         String title = "";
         String subTitle = "";
@@ -125,7 +125,7 @@ public final class FeedNormalizer {
                 sequence = findFirstScalar(scopes, "sequence");
                 cancel = findFirstBoolean(scopes, "cancel", false);
                 updatable = findFirstBoolean(scopes, "updatable", false);
-                timeoutSec = findFirstInt(scopes, "timeout", 0);
+                timeoutMin = findFirstInt(scopes, "timeout", 0);
 
                 JSONObject primary = v2 != null ? v2 : (v1 != null ? v1 : root);
 
@@ -368,7 +368,7 @@ public final class FeedNormalizer {
         String templateType = classifyCh6Template(effPkg, scene, business, allText, progress);
         String serviceIdHint = hintServiceId(effPkg, templateType, scene, business);
         String state = cancel ? FeedProtocolV1.STATE_CANCELLED : resolveLifecycleState(allText, templateType);
-        long ttlMs = resolveTtlMs(timeoutSec, islandTimeoutSec, state, FeedProtocolV1.DEFAULT_TTL_FOCUS_MS);
+        long ttlMs = resolveCh6TtlMs(timeoutMin, state, templateType);
 
         FeedEnvelope.DedupHint dedup = new FeedEnvelope.DedupHint(
                 notificationId, orderId, resolvedNotifyId, "", "", safe(postOwner), nativePostedToTarget);
@@ -420,6 +420,9 @@ public final class FeedNormalizer {
             }
             if (progressColorArgb != 0) {
                 payload.put("progressColorArgb", progressColorArgb);
+            }
+            if (timeoutMin > 0) {
+                payload.put("timeoutMin", timeoutMin);
             }
             if (islandTimeoutSec > 0) {
                 payload.put("islandTimeoutSec", islandTimeoutSec);
@@ -537,8 +540,10 @@ public final class FeedNormalizer {
         String lowerIntent = intentName.toLowerCase(Locale.US);
         boolean isTransit = lowerIntent.contains("transit") || lowerIntent.contains("bus")
                 || lowerIntent.contains("subway") || "10200".equals(serviceId);
-        boolean isDriveOrNav = lowerIntent.contains("navigation") || lowerIntent.contains("driving")
-                || lowerIntent.contains("cruise") || "536879303".equals(serviceId) || "111".equals(serviceId);
+        boolean isCruiseTraffic = lowerIntent.contains("trafficlight") || lowerIntent.contains("cruise")
+                || "536878516".equals(serviceId);
+        boolean isDriveOrNav = isCruiseTraffic || lowerIntent.contains("navigation")
+                || lowerIntent.contains("driving") || "536879303".equals(serviceId) || "111".equals(serviceId);
 
         String templateType = isTransit
                 ? FeedProtocolV1.TPL_NAVI_TRANSIT
@@ -547,11 +552,12 @@ public final class FeedNormalizer {
         String sessionKey;
         String idStrategy;
         if (AMAP_PKG.equals(effPkg) && (isDriveOrNav || isTransit)) {
-            String mode = isTransit ? "transit" : "driving";
+            String mode = isTransit ? "transit" : (isCruiseTraffic ? "cruise_traffic" : "driving");
             sessionKey = "ch2:" + effPkg + ":" + mode + ":default";
             idStrategy = FeedProtocolV1.ID_SINGLETON;
         } else if (!entityId.isEmpty()) {
-            String mode = isTransit ? "transit" : (isDriveOrNav ? "driving" : nonEmpty(intentName, "intent"));
+            String mode = isTransit ? "transit"
+                    : (isCruiseTraffic ? "cruise_traffic" : (isDriveOrNav ? "driving" : nonEmpty(intentName, "intent")));
             sessionKey = "ch2:" + effPkg + ":" + mode + ":" + entityId;
             idStrategy = FeedProtocolV1.ID_ENTITY;
         } else {
@@ -595,7 +601,11 @@ public final class FeedNormalizer {
             payload.put("remainSeconds", remainSeconds);
             payload.put("progress", progress);
             payload.put("isNavigationIconChanged", iconChanged);
-            putIfNotEmpty(payload, "navMode", isTransit ? "transit" : "drive");
+            putRawIfPresent(payload, src, "trafficLightStatus");
+            putRawIfPresent(payload, src, "trafficLightDirection");
+            putRawIfPresent(payload, src, "trafficLightRemainSeconds");
+            putRawIfPresent(payload, src, "countDownTimestamp");
+            putIfNotEmpty(payload, "navMode", isTransit ? "transit" : (isCruiseTraffic ? "cruise_traffic" : "drive"));
             putIfNotEmpty(payload, "deeplink", optStr(src, "deeplink"));
             JSONObject action = root.optJSONObject("intentAction");
             if (action != null && action.has("actionStatus") && !action.isNull("actionStatus")) {
@@ -623,6 +633,7 @@ public final class FeedNormalizer {
                 + (distanceText.isEmpty() ? "" : (" " + truncate(distanceText, 20)))
                 + (subTitle.isEmpty() ? "" : (" · " + truncate(subTitle, 20)));
 
+        long ch2TtlMs = isTransit ? FeedProtocolV1.DEFAULT_TTL_TRANSIT_MS : FeedProtocolV1.DEFAULT_TTL_NAVI_MS;
         return new FeedEnvelope(
                 FeedProtocolV1.PROTOCOL_VERSION,
                 0L,
@@ -636,7 +647,7 @@ public final class FeedNormalizer {
                 serviceIdHint,
                 new FeedEnvelope.Lifecycle(FeedProtocolV1.STATE_ACTIVE,
                         String.valueOf(root.optLong("timestamp", nowMs)),
-                        nowMs, nowMs, FeedProtocolV1.DEFAULT_TTL_NAVI_MS),
+                        nowMs, nowMs, ch2TtlMs),
                 new FeedEnvelope.DedupHint(0, "", "", entityId, intentName, effPkg, false),
                 payload,
                 assetRefs,
@@ -1066,15 +1077,25 @@ public final class FeedNormalizer {
         }
     }
 
-    private static long resolveTtlMs(int timeoutSec, int islandTimeoutSec, String state, long defaultMs) {
+    private static long resolveCh6TtlMs(int timeoutMin, String state, String templateType) {
         if (FeedProtocolV1.STATE_TERMINAL.equals(state)) {
             return FeedProtocolV1.DEFAULT_TTL_TERMINAL_MS;
         }
-        int sec = timeoutSec > 0 ? timeoutSec : islandTimeoutSec;
-        if (sec > 0) {
-            return clampTtl(sec * 1000L);
+        if (timeoutMin > 0) {
+            return clampTtl((long) timeoutMin * 60_000L);
         }
-        return defaultMs;
+        if (FeedProtocolV1.STATE_DELIVERED.equals(state)) {
+            return FeedProtocolV1.DEFAULT_TTL_DELIVERED_MS;
+        }
+        if (FeedProtocolV1.TPL_FOCUS_ACCESS_CODE.equals(templateType)
+                || FeedProtocolV1.TPL_FOCUS_TRAVEL.equals(templateType)) {
+            return FeedProtocolV1.DEFAULT_TTL_LONG_FOCUS_MS;
+        }
+        if (FeedProtocolV1.TPL_NAVI_TURN.equals(templateType)
+                || FeedProtocolV1.TPL_NAVI_TRANSIT.equals(templateType)) {
+            return FeedProtocolV1.DEFAULT_TTL_TRANSIT_MS;
+        }
+        return FeedProtocolV1.DEFAULT_TTL_FOCUS_MS;
     }
 
     private static long clampTtl(long ttlMs) {
@@ -1126,6 +1147,12 @@ public final class FeedNormalizer {
     private static void putIfNotEmpty(JSONObject obj, String key, String value) throws JSONException {
         if (value != null && !value.isEmpty()) {
             obj.put(key, value);
+        }
+    }
+
+    private static void putRawIfPresent(JSONObject out, JSONObject src, String key) throws JSONException {
+        if (src != null && src.has(key) && !src.isNull(key)) {
+            out.put(key, src.opt(key));
         }
     }
 

@@ -1,6 +1,6 @@
 # 08 · MiUMS Feed Protocol v1 双端端口与模块化模板规范
 
-> 对应版本：`MiUmsVerifier v0.3.0` (`versionCode=7`)，Phase 1（提供方模块化导出端口）已实现并通过宿主机 JVM 单测与 APK 构建校验；Phase 2（`OHealthBridge` `experiment/only_miums` 分支接收端接入）待推进与实机联调。
+> 对应版本：`MiUmsVerifier v0.3.2` (`versionCode=9`)，Phase 1（提供方模块化导出端口）已实现并通过宿主机 JVM 单测、APK 构建校验以及 `v0.3.1` 淘宝闪购 CH6 与高德 CH2 驾车实机验证；Phase 2（`OHealthBridge` `experiment/only_miums` 分支接收端接入）待推进与实机联调。
 
 ---
 
@@ -87,7 +87,7 @@
     "sequence": "101",
     "postTimeMs": 1735263400000,
     "updatedAtMs": 1735263400000,
-    "ttlMs": 1800000
+    "ttlMs": 7200000
   },
   "dedupHint": {
     "notificationId": 1001,
@@ -120,13 +120,26 @@
 | CH6 | `notifyId` | `ch6:<effectivePkg>:<scene\|biz>:notify:<notifyId>` | 无 `orderId` 时次选 |
 | CH6 | `notificationId` | `ch6:<effectivePkg>:<scene\|biz>:nid:<notificationId>` | 兜底按通知 ID 隔离 |
 | CH2 (腾讯驾车等固定 ID) | `entityId` | `ch2:<pkg>:<mode>:<entityId>` | 支持 `deleteEntity` 精准关闭 |
-| CH2 (高德驾车/公交) | `singleton_scene` | `ch2:com.autonavi.minimap:<driving\|transit>:default` | 屏蔽高德每帧变化的临时时间戳 ID |
+| CH2 (高德驾车/公交/巡航红绿灯) | `singleton_scene` | `ch2:com.autonavi.minimap:<driving\|transit\|cruise_traffic>:default` | 屏蔽高德每帧变化的临时时间戳 ID；巡航红绿灯（`536878516`）与驾车导航（`536878696`）相互隔离 |
 | CH4 (高德步骑/打车) | `entityId` / `singleton_scene` | `ch4:<pkg>:<walk\|ride\|taxi>:<instanceId\|default>` | `eventType=2` 触发 `REMOVE` |
 
-### 3.2 `eventType` 与 `lifecycle.state`
+### 3.2 `eventType`、`lifecycle.state` 与 TTL 语义（`v0.3.2`）
 
 - `eventType`：`UPSERT` | `REMOVE` | `CLEAR_ALL`
-- `lifecycle.state`：`ACTIVE`（进行中）| `DELIVERED`（已送达保留）| `TERMINAL`（取消/退款等短终态，默认 5 秒 TTL）| `CANCELLED`（已撤卡）
+- `lifecycle.state`：`ACTIVE`（进行中）| `DELIVERED`（已送达保留）| `TERMINAL`（取消/退款等短终态）| `CANCELLED`（已撤卡）
+- **滑动过期窗口**：同一 `sessionKey` 刷新时保留首次创建的 `postTimeMs`，仅推进 `updatedAtMs`，过期判据为 `nowMs > updatedAtMs + ttlMs`。
+- **HyperOS 焦点字段单位区分**：
+  - `miui.focus.param.timeout`：单位为 **分钟**（默认 `720` min），对应通知/会话消失时间，独立透传为 `payload.timeoutMin`。
+  - `param_island.islandTimeout`：单位为 **秒**（默认 `60` s），仅控制顶部胶囊收起，**不**作为会话 TTL 兜底，保留在 `payload.islandTimeoutSec` 仅作胶囊提示。
+
+| 场景 / 模板 / 状态 | 默认 TTL | 说明 |
+| --- | --- | --- |
+| CH2 / CH4 驾车与步骑导航（`NAVI_TURN`） | `2m` (`120_000ms`) | 高频刷新场景 |
+| 公交/地铁与 CH6 导航（`NAVI_TRANSIT` / CH6 `NAVI_TURN`） | `10m` (`600_000ms`) | 站点间低频更新 |
+| `DELIVERED`（已送达未传 `timeout`） | `5m` (`300_000ms`) | 若传 `timeout`（分钟）则按 `timeout * 60_000ms` 计算 |
+| 进行中外卖 / 打车 / 单车 / 通用焦点（`FOCUS_PROGRESS` / `FOCUS_GENERIC`） | `2h` (`7_200_000ms`) | 覆盖慢出餐/长配送静默期 |
+| 取件码 / 取餐码 / 票务 / 12306 / 航班（`FOCUS_ACCESS_CODE` / `FOCUS_TRAVEL`） | `12h` (`43_200_000ms`) | 对齐 HyperOS 默认 `720` min（亦为 `MAX_TTL_MS` 上限） |
+| `TERMINAL`（已取消/订单关闭/已退款） | `5s` (`5_000ms`) | 短终态自动收尾 |
 
 ---
 
@@ -134,10 +147,10 @@
 
 | `templateType` | 典型来源 | 覆盖业务 | 核心标准化字段 | 对接 `OHealthBridge` (`experiment/only_miums`) |
 | --- | --- | --- | --- | --- |
-| `FOCUS_PROGRESS` | CH6 / CH4 | 外卖、打车、共享单车、配送进度 | `scene`, `business`, `brandName`, `title`, `subTitle`, `content`, `subContent`, `desc1`, `highlightTitle`, `highlightContent`, `islandLeft`, `islandRight`, `islandShort`, `progress` (`-1..100`), `progressPoints`, `progressColorHex`, `progressColorArgb`, `plateNumber`, `stage`, `picSources` | `TaobaoSeedlingChannel` / `OfficialLiteSeedlingChannel` / `CompatFluidChannel` |
+| `FOCUS_PROGRESS` | CH6 / CH4 | 外卖、打车、共享单车、配送进度 | `scene`, `business`, `brandName`, `title`, `subTitle`, `content`, `subContent`, `desc1`, `highlightTitle`, `highlightContent`, `islandLeft`, `islandRight`, `islandShort`, `progress` (`-1..100`), `progressPoints`, `progressColorHex`, `progressColorArgb`, `timeoutMin`, `islandTimeoutSec`, `plateNumber`, `stage`, `picSources` | `TaobaoSeedlingChannel` / `OfficialLiteSeedlingChannel` / `CompatFluidChannel` |
 | `FOCUS_ACCESS_CODE` | CH6 | 快递取件码、取餐码、电影票/演出票 | 全部 `FocusData` 公共字段 + `codeCategory` (`express`/`food`/`ticket`), `code`, `storeOrStation` | `ExpressPickupChannel` (4 槽位 `536878933`) / `OfficialLite` / `CompatFluidChannel` (4 槽位 `536878999`) |
 | `FOCUS_TRAVEL` | CH6 | 12306 火车/高铁、航班出行 | 全部 `FocusData` 公共字段 + `travelMode` (`train`/`flight`), `tripNo`, `gate`, `seat`, `status` | `TravelSeedlingChannel` (`536877079` / `536872751`) |
-| `NAVI_TURN` | CH2 / CH4 / CH6 | 高德驾车/步骑、腾讯驾车 | `intentName`, `serviceId`, `brandName`, `navMode`, `mainTitle`, `subTitle`, `roadName`, `operation`, `distanceText`（保留非纯数字引导文案）, `distanceUnit`, `distanceMeters`（非纯数字时为 `-1`）, `remainMeters`, `remainSeconds`, `progress`, `assets.turnIcon` (PNG/WebP) | `AmapSceneData` / `NavigationDelegate` (`536879184`) 及后续腾讯导航适配 |
+| `NAVI_TURN` | CH2 / CH4 / CH6 | 高德驾车/步骑/巡航红绿灯、腾讯驾车 | `intentName`, `serviceId`, `brandName`, `navMode` (`drive`/`walk`/`ride`/`cruise_traffic`), `title`（空 `mainTitle` 时自动合成）, `mainTitle`, `subTitle`, `roadName`, `operation`, `distanceText`（保留非纯数字引导文案）, `distanceUnit`, `distanceMeters`（非纯数字时为 `-1`）, `remainMeters`, `remainSeconds`, `progress`, `isNavigationIconChanged`, `trafficLightStatus`, `trafficLightDirection`, `trafficLightRemainSeconds`, `countDownTimestamp`, `assets.turnIcon` (PNG/WebP，增量帧未变时自动沿用) | `AmapSceneData` / `NavigationDelegate` (`536879184`) 及后续腾讯导航适配 |
 | `NAVI_TRANSIT` | CH2 / CH6 | 公交/地铁实时到站与换乘 | `intentName`, `serviceId`, `brandName`, `navMode="transit"`, `mainTitle`, `subTitle`, `remainMeters`, `remainSeconds`, `progress` | 公共交通卡片 / `NavigationDelegate` |
 | `FOCUS_GENERIC` | CH6 / CH2 / CH4 | 未归类新应用或扩展场景 | 完整 `FocusData` 公共字段 + `picSources` + 可选 `rawFocusParam` / `rawFocusCustom`（单字段上限 16,384 字符） | `FocusFluidCards` / `CompatFluidChannel` (`536878999`) |
 

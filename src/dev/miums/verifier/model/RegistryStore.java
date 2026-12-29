@@ -961,11 +961,44 @@ public final class RegistryStore {
                     sb.append("- `").append(env.templateType).append("` | `")
                             .append(env.effectivePkg).append("` | `")
                             .append(env.sessionKey).append("` | state=`")
-                            .append(env.lifecycle.state).append("` | assets=`")
+                            .append(env.lifecycle.state).append("` | ttl=`")
+                            .append(formatTtl(env.lifecycle.ttlMs)).append("` | assets=`")
                             .append(env.assets.size()).append("` | ")
                             .append(env.summary).append("\n");
                 }
                 sb.append("\n");
+            }
+            long sinceSeq = Math.max(0L, feedSnap.latestSeq - 10L);
+            dev.miums.verifier.feed.FeedSessionRegistry.DeltaResult tailDelta =
+                    fm.getEventsSince(sinceSeq, 10);
+            sb.append("### 最近 Feed v1 标准化事件（尾部最多 10 条）\n\n");
+            if (tailDelta.events.isEmpty()) {
+                sb.append(tailDelta.resetRequired
+                        ? "（事件环形缓冲区已滚动或进程重启，暂无可回放尾部事件）\n\n"
+                        : "（暂无标准化事件）\n\n");
+            } else {
+                dev.miums.verifier.feed.FeedEnvelope latestUpsert = null;
+                for (dev.miums.verifier.feed.FeedEnvelope ev : tailDelta.events) {
+                    sb.append("- `#").append(ev.eventSeq).append("` | `")
+                            .append(ev.eventType).append("` | `")
+                            .append(ev.templateType).append("` | `")
+                            .append(ev.effectivePkg).append("` | `")
+                            .append(ev.sessionKey).append("` | state=`")
+                            .append(ev.lifecycle.state).append("` | ttl=`")
+                            .append(formatTtl(ev.lifecycle.ttlMs)).append("` | assets=`")
+                            .append(ev.assets.size()).append("` | ")
+                            .append(ev.summary).append("\n");
+                    if (dev.miums.verifier.feed.FeedProtocolV1.EVENT_UPSERT.equals(ev.eventType)) {
+                        latestUpsert = ev;
+                    }
+                }
+                sb.append("\n");
+                if (latestUpsert != null) {
+                    sb.append("#### 最新 UPSERT 标准化预览（`#").append(latestUpsert.eventSeq).append("`）\n\n");
+                    sb.append("```json\n");
+                    sb.append(formatFeedEnvelopePreview(latestUpsert)).append("\n");
+                    sb.append("```\n\n");
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -1383,5 +1416,38 @@ public final class RegistryStore {
         } catch (Throwable ignored) {
         }
         return raw;
+    }
+
+    private static String formatTtl(long ttlMs) {
+        if (ttlMs <= 0L) {
+            return "0s";
+        }
+        if (ttlMs % 3_600_000L == 0L) {
+            return (ttlMs / 3_600_000L) + "h";
+        }
+        if (ttlMs % 60_000L == 0L) {
+            return (ttlMs / 60_000L) + "m";
+        }
+        return (ttlMs / 1000L) + "s";
+    }
+
+    private static String formatFeedEnvelopePreview(dev.miums.verifier.feed.FeedEnvelope env) {
+        JSONObject copy = env.toJson();
+        JSONObject payload = copy.optJSONObject("payload");
+        if (payload != null) {
+            compactRawField(payload, "rawFocusParam");
+            compactRawField(payload, "rawFocusCustom");
+        }
+        return prettyJson(copy.toString());
+    }
+
+    private static void compactRawField(JSONObject payload, String key) {
+        String val = dev.miums.verifier.feed.FeedEnvelope.optStr(payload, key, "");
+        if (val.length() > 256) {
+            try {
+                payload.put(key, "<omitted len=" + val.length() + ">");
+            } catch (Throwable ignored) {
+            }
+        }
     }
 }

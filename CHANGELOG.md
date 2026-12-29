@@ -4,6 +4,26 @@
 
 ---
 
+## v0.3.2 (`versionCode=9`)
+
+### 修复与改进
+- **修复 CH6 焦点通知 TTL 单位错误与短 `islandTimeout` 误淘汰问题**：
+  - 按 Xiaomi HyperOS 规范区分两个字段：`miui.focus.param.timeout` 单位为 **分钟**（默认 720 min），此前误按秒换算（偏短 60 倍）；`param_island.islandTimeout` 单位为 **秒**（默认 60s），仅控制顶部胶囊收起，**不**代表会话消失，此前将其兜底作会话 TTL 会导致外卖备餐/配送等静默期提前退出队列。
+  - `FeedProtocolV1` 细化默认与上限 TTL（导航 `2m`、公交/地铁 `10m`、已送达兜底 `5m`、外卖/打车/通用焦点 `2h`、取件码/12306/航班 `12h`、短终态 `5s`、上限 `12h`）；`FeedNormalizer` 改为调用 `resolveCh6TtlMs` 并将 `timeoutMin` 独立透传至 `payload`（保留 `islandTimeoutSec` 仅作胶囊提示）。
+  - `FeedEnvelope` 新增 `withPreservedPostTime`，`FeedSessionRegistry.upsert` 在会话刷新时保留首次 `postTimeMs`、仅推进 `updatedAtMs` 实现滑动过期窗口。
+- **CH2 巡航红绿灯会话隔离与字段透传**：`FeedNormalizer.normalizeCh2Share` 将高德巡航红绿灯（`Navigation.NotifyCruiseTrafficLightStatus` / `serviceId=536878516`）独立至 `ch2:com.autonavi.minimap:cruise_traffic:default`（`navMode="cruise_traffic"`），避免与驾车导航（`536878696`）互相覆盖；透传 `trafficLightStatus`、`trafficLightDirection`、`trafficLightRemainSeconds`、`countDownTimestamp` 原始标量或数组；CH2 公交/地铁会话 TTL 调整为 `10m`。
+- **增强诊断报告第 5 节 Feed v1 预览**：活跃会话行显示可读 TTL（`s`/`m`/`h`）；新增「最近 Feed v1 标准化事件（尾部最多 10 条）」与最新 `UPSERT` 的精简 JSON 预览（自动省略超长 `rawFocusParam` / `rawFocusCustom`）。
+
+### 测试状态
+- **已验证（构建 / 主机单测 / 静态字节码校验）**：
+  - 纯 Java 8 零 `android.*` 依赖检查通过（`PURE_JAVA_FEED_OK`）。
+  - `TestFeedProtocolV1` 新增 `islandTimeout=60` 不误淘汰、`timeout=30` 分钟换算与滑动窗口、`已送达` `timeout=5`/默认 `5m`、取件码/12306 `12h` 及 CH2 巡航红绿灯隔离与透传用例，4 项主机校验全部通过（`ALL_FEED_V1_UNIT_TESTS_PASSED`、`ALL_CH6_UNIT_TESTS_PASSED`、`ALL_CH5_UNIT_TESTS_PASSED`、`ALL_10_MIPUSH_ANCHORS_UNIQUE_OK`）。
+  - `bash build.sh` 构建与签名一致性校验通过（`versionCode=9`, `versionName=0.3.2`，与 `v0.1.2`–`v0.3.1` 同一本地测试证书）。
+- **待实机复测**：
+  - 安装 `v0.3.2` 后验证外卖长时间静默不掉出 Feed v1 队列、报告第 5 节尾部事件与 JSON 预览、开启高德 `observe=true` 补测 CH4 步骑行与驾车切后台红绿灯轨迹，以及 Phase 2 `OHealthBridge` 联调。
+
+---
+
 ## v0.3.1 (`versionCode=8`)
 
 ### 修复与改进
@@ -18,10 +38,11 @@
 - **已验证（构建 / 主机单测 / 静态字节码校验）**：
   - `bash build.sh` 构建与签名一致性校验通过（`versionCode=8`, `versionName=0.3.1`，与 `v0.1.2`–`v0.3.0` 同一本地测试证书）。
   - 主机侧 JVM 单元测试 `TestFeedProtocolV1`（含 CH2 `turnIcon` 沿用、显式清空与 `payload.title` 合成断言）、`TestFocusParamInspector`、`TestProtoWireInspector` 与 `10/10` MiPush 锚点校验全部通过。
-- **已实测（`v0.3.0` 基线，Android 17 / 高德 `16.16.6.2013`）**：
-  - 高德 CH2 驾车（`SCANNED 15/18 372ms`, `14 hooks`）31 帧刷新 + `deleteIntent` 闭环清除（`活跃会话数=0`, `缓存资产数=1` WebP 去重生效）。
-- **待实机复测**：
-  - 重启 `com.xiaomi.xmsf` 加载 `v0.3.1` 后实测真实 MiPush CH6 超级岛 + Feed v1 队列、高德增量帧持续保留 `turnIcon` 与 `title`、「仅清事件流」行为及 Phase 2 联调。
+- **已实测（`v0.3.0` / `v0.3.1` 真机反馈，Android 17）**：
+  - CH6 淘宝闪购（`mipushSpoofFocusCap=true`）：17 次 `FOCUS_PUBLISH` 均返回 `PostedTarget`，`finalExtrasHasFocusParam=true`、`finalExtrasHasFocusPics=true`、`finalPicCount=8`，完整跑通接单（35%）→ 配送（75%）→ 送达（100%, `timeout=5`）全生命周期，普通图文下行（`pt=0`）正确区分不误判。
+  - CH2 高德驾车（`16.16.6.2013`，`CACHE_HIT 15/18`）：捕获 `queryFeature(querySupportIntent)` 探测、20 帧 `SHARE`（含 4 次 `navigationIcon`）及结束 `DELETE`，导出时 Feed v1 `latestSeq=188`、`活跃会话数=0`、`缓存资产数=2`（`v0.3.0` 阶段亦已验证 31 帧刷新 + `deleteIntent` 闭环）。
+- **待实机验证**：
+  - 高德 `observe=true` 下的 `TrafficLight.isSupport` 轨迹与红绿灯卡片、CH4 步骑行推送及 Phase 2 联调。
 
 ---
 
