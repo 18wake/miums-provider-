@@ -884,6 +884,260 @@ public final class FeedNormalizer {
                     + "\\s*(?:目的地|终点|下车|到站)?\\s*(?:还有|还剩|剩余|剩|余)?\\s*"
                     + "(?:[0-9]{1,2}|[一二两三四五六七八九十])|[0-9]{1,2})"
                     + "\\s*站(?:左右|路程)?(?:后)?(?:下车|到达)?");
+    private static final Pattern TRANSIT_TIME_TEXT_PATTERN = Pattern.compile(
+            "(?:分钟|小时|到达|[0-9]+\\s*分(?![钟]))");
+    private static final Pattern TRANSIT_STOP_ONLY_PATTERN = Pattern.compile(
+            "^(?:剩|剩余|共|约|还有|还剩|大约)?\\s*(?:[0-9]{1,2}|[一二两三四五六七八九十])"
+                    + "\\s*站(?:左右|路程)?(?:后)?(?:下车|换乘|到达)?$");
+    private static final Pattern TRANSIT_NEXT_STATION_PATTERN = Pattern.compile(
+            "(?:下一站|即将到达|即将到站)[：:\\s·\\-]*([\\u4e00-\\u9fa5A-Za-z0-9()（）]{2,18})");
+    private static final Pattern TRANSIT_DURATION_HM_PATTERN = Pattern.compile(
+            "([0-9]{1,2})\\s*小时(?:\\s*([0-9]{1,2})\\s*分)?");
+    private static final Pattern TRANSIT_DURATION_MIN_PATTERN = Pattern.compile(
+            "([0-9]{1,3})\\s*分钟");
+    private static final Pattern TRANSIT_LINE_TEXT_PATTERN = Pattern.compile(
+            "(地铁[0-9A-Za-z一二三四五六七八九十]+号线|[0-9A-Za-z一二三四五六七八九十]+号线|[0-9]{1,4}路)");
+    private static final Pattern TRANSIT_DIGIT_UNIT_PATTERN = Pattern.compile(
+            ".*[0-9]+(?:\\.[0-9]+)?\\s*(?:站|分|分钟|小时|秒|米|公里|千米|km|m).*",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern TRANSIT_CLOCK_PATTERN = Pattern.compile(".*\\d{1,2}:\\d{2}.*");
+    private static final String[] TRANSIT_NON_STATION_KEYWORDS = {
+            "方向", "开往", "步行", "换乘", "进站", "出站", "候车", "等待",
+            "偏航", "导航", "乘坐", "预计", "约", "剩", "共", "还有", "还剩",
+            "到达", "下车", "上车", "出发", "目的地", "起点", "出口", "入口",
+            "号线", "公交", "地铁"
+    };
+    private static final String[] TRANSIT_REMAIN_TIME_KEYS = {
+            "pathRemainTime", "route_remain_time", "routeRemainTime", "totalRemainTime", "remainTime"
+    };
+    private static final String[] TRANSIT_NEXT_STATION_KEYS = {
+            "nextStation", "nextStationName", "nextStopName", "nextStop", "next_station", "next_stop_name"
+    };
+
+    public static boolean hasTransitTimeText(String text) {
+        return text != null && !text.isEmpty() && TRANSIT_TIME_TEXT_PATTERN.matcher(text).find();
+    }
+
+    public static String formatTransitRemainMinutes(int remainSeconds) {
+        if (remainSeconds <= 0) {
+            return "";
+        }
+        long min = (remainSeconds + 59L) / 60L;
+        if (min >= 60L) {
+            long hours = min / 60L;
+            long remMin = min % 60L;
+            return remMin == 0L ? ("剩余" + hours + "小时") : ("剩余" + hours + "小时" + remMin + "分钟");
+        }
+        return "剩余" + min + "分钟";
+    }
+
+    static int parsePositiveSeconds(Object raw) {
+        if (raw == null || raw == JSONObject.NULL) {
+            return -1;
+        }
+        double v;
+        if (raw instanceof Number) {
+            v = ((Number) raw).doubleValue();
+        } else if (raw instanceof String) {
+            String s = ((String) raw).trim();
+            if (s.isEmpty()) {
+                return -1;
+            }
+            try {
+                v = Double.parseDouble(s);
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        } else {
+            return -1;
+        }
+        if (Double.isNaN(v) || Double.isInfinite(v) || v <= 0.0 || v > 2_592_000.0) {
+            return -1;
+        }
+        return (int) Math.round(v);
+    }
+
+    static int parseDurationSecondsFromText(String text) {
+        if (text == null || text.isEmpty()) {
+            return -1;
+        }
+        Matcher hm = TRANSIT_DURATION_HM_PATTERN.matcher(text);
+        if (hm.find()) {
+            try {
+                int h = Integer.parseInt(hm.group(1));
+                int m = hm.group(2) != null ? Integer.parseInt(hm.group(2)) : 0;
+                int total = h * 3600 + m * 60;
+                if (total > 0 && total <= 2_592_000) {
+                    return total;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        Matcher mm = TRANSIT_DURATION_MIN_PATTERN.matcher(text);
+        if (mm.find()) {
+            try {
+                int m = Integer.parseInt(mm.group(1));
+                int total = m * 60;
+                if (total > 0 && total <= 2_592_000) {
+                    return total;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return -1;
+    }
+
+    static int extractTransitRemainSeconds(JSONObject card, JSONObject location,
+                                           JSONObject root, String... texts) {
+        JSONObject[] sources = {card, location, root};
+        for (JSONObject src : sources) {
+            if (src == null) {
+                continue;
+            }
+            for (String key : TRANSIT_REMAIN_TIME_KEYS) {
+                if (src.has(key) && !src.isNull(key)) {
+                    int sec = parsePositiveSeconds(src.opt(key));
+                    if (sec > 0) {
+                        return sec;
+                    }
+                }
+            }
+        }
+        if (texts != null) {
+            for (String t : texts) {
+                int sec = parseDurationSecondsFromText(t);
+                if (sec > 0) {
+                    return sec;
+                }
+            }
+        }
+        return -1;
+    }
+
+    static String extractNextStationFromText(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        Matcher m = TRANSIT_NEXT_STATION_PATTERN.matcher(text);
+        if (!m.find()) {
+            return "";
+        }
+        String raw = m.group(1);
+        if (raw == null) {
+            return "";
+        }
+        String cleaned = raw.trim()
+                .replaceFirst("(?:剩余|还剩|还有|剩|约).*$", "")
+                .replaceFirst("(?:下车|换乘|方向)$", "")
+                .trim();
+        return cleaned.length() >= 2 ? cleaned : "";
+    }
+
+    static String extractStationFromSubText(String subText) {
+        if (subText == null) {
+            return "";
+        }
+        String s = subText.trim();
+        if (s.isEmpty()) {
+            return "";
+        }
+        String fromPrefix = extractNextStationFromText(s);
+        if (!fromPrefix.isEmpty()) {
+            return fromPrefix;
+        }
+        if (s.length() < 2 || s.length() > 20) {
+            return "";
+        }
+        if (TRANSIT_STOP_ONLY_PATTERN.matcher(s).matches()) {
+            return "";
+        }
+        if (s.indexOf('·') >= 0 || s.indexOf('|') >= 0 || s.indexOf('，') >= 0
+                || s.indexOf(',') >= 0 || s.indexOf('；') >= 0 || s.indexOf(';') >= 0) {
+            return "";
+        }
+        if (TRANSIT_DIGIT_UNIT_PATTERN.matcher(s).matches()
+                || TRANSIT_CLOCK_PATTERN.matcher(s).matches()) {
+            return "";
+        }
+        for (String kw : TRANSIT_NON_STATION_KEYWORDS) {
+            if (s.contains(kw)) {
+                return "";
+            }
+        }
+        return s;
+    }
+
+    static String stripRedundantNextStation(String text, String nextStation) {
+        if (text == null || text.isEmpty() || nextStation == null || nextStation.trim().isEmpty()) {
+            return text == null ? "" : text.trim();
+        }
+        String st = Pattern.quote(nextStation.trim());
+        String cleaned = text.replaceAll("(?:下一站|即将到达|即将到站)[：:\\s·\\-]*" + st, "");
+        cleaned = cleaned.replaceAll("\\s+", " ").trim();
+        cleaned = cleaned.replaceAll("^[·,，、;；/|\\-]+\\s*|\\s*[·,，、;；/|\\-]+$", "").trim();
+        return cleaned;
+    }
+
+    public static String currentTransitStage(String plan, int index) {
+        if (plan == null || plan.isEmpty() || index < 0) {
+            return "";
+        }
+        String[] stages = plan.split("\\|", -1);
+        if (index >= stages.length) {
+            return "";
+        }
+        return stages[index].trim();
+    }
+
+    public static String applyTransitNextStationTitle(String currentTitle, String line,
+                                                      String instruction, String nextStation,
+                                                      boolean riding, boolean offRoute) {
+        String safeTitle = currentTitle == null ? "" : currentTitle.trim();
+        if (!riding || offRoute || nextStation == null || nextStation.trim().isEmpty()) {
+            return safeTitle;
+        }
+        String station = nextStation.trim()
+                .replaceFirst("^(?:下一站|即将到达|即将到站)[：:\\s·\\-]*", "").trim();
+        if (station.isEmpty() || safeTitle.contains(station)) {
+            return safeTitle;
+        }
+        String safeInstr = instruction == null ? "" : instruction;
+        String action = (safeInstr.contains("即将到") || safeInstr.contains("准备下车"))
+                ? ("即将到达 " + station)
+                : ("下一站 " + station);
+        String linePart = line == null ? "" : line.trim();
+        if (linePart.isEmpty()) {
+            int sep = safeTitle.indexOf(" · ");
+            if (sep > 0) {
+                String prefix = safeTitle.substring(0, sep).trim();
+                if (prefix.contains("号线") || prefix.contains("路") || prefix.contains("地铁")
+                        || prefix.contains("公交") || prefix.contains("快线") || prefix.contains("线")) {
+                    linePart = prefix;
+                }
+            }
+        }
+        return linePart.isEmpty() ? action : (linePart + " · " + action);
+    }
+
+    private static JSONObject optJsonObj(JSONObject parent, String key) {
+        if (parent == null || key == null) {
+            return null;
+        }
+        Object val = parent.opt(key);
+        if (val instanceof JSONObject) {
+            return (JSONObject) val;
+        }
+        if (val instanceof String) {
+            String s = ((String) val).trim();
+            if (s.startsWith("{")) {
+                try {
+                    return new JSONObject(s);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
 
     public static int computeRouteProgress(int totalMeters, int remainMeters) {
         if (totalMeters <= 0 || remainMeters < 0 || remainMeters > totalMeters) {
@@ -950,13 +1204,16 @@ public final class FeedNormalizer {
         } catch (Throwable ignored) {
             return null;
         }
+        JSONObject message = optJsonObj(root, "message");
+        JSONObject searchRoot = message != null ? message : root;
+        JSONObject dataObj = optJsonObj(searchRoot, "data");
         String sessionKey = "hook:" + AMAP_PKG + ":transit:default";
-        JSONObject card = root.optJSONObject("cardData");
-        if (card == null) {
-            JSONObject inner = root.optJSONObject("data");
-            if (inner != null) {
-                card = inner.optJSONObject("cardData");
-            }
+        JSONObject card = optJsonObj(searchRoot, "cardData");
+        if (card == null && dataObj != null) {
+            card = optJsonObj(dataObj, "cardData");
+        }
+        if (card == null && searchRoot != root) {
+            card = optJsonObj(root, "cardData");
         }
         FeedEnvelope.DedupHint dedup = new FeedEnvelope.DedupHint(0, "", "", "", "transit_103", AMAP_PKG, false);
 
@@ -983,27 +1240,43 @@ public final class FeedNormalizer {
             }
             String line = optStr(card, "mainText");
             String instruction = optStr(card, "title");
-            if (line.isEmpty() || instruction.isEmpty()) {
-                return null; // Skip planData-only frames.
-            }
             String station = optStr(card, "subText");
             String remaining = optStr(card, "remainMessage");
+            String tip = optStr(card, "tip");
+            if (line.isEmpty() && instruction.isEmpty() && station.isEmpty()) {
+                return null; // Skip planData-only frames.
+            }
             String direction = "";
+            String subItemTime = "";
+            String subItemNextStation = "";
             JSONArray subtitles = card.optJSONArray("subTitleItems");
             if (subtitles != null) {
                 for (int i = 0; i < subtitles.length(); i++) {
                     JSONObject item = subtitles.optJSONObject(i);
-                    if (item != null) {
-                        String text = optStr(item, "text");
-                        if (text.contains("方向")) {
-                            direction = text.replace("(", "").replace(")", "")
-                                    .replace("（", "").replace("）", "");
-                            break;
-                        }
+                    if (item == null) {
+                        continue;
+                    }
+                    String text = optStr(item, "text");
+                    if (text.isEmpty()) {
+                        continue;
+                    }
+                    if (direction.isEmpty() && text.contains("方向")) {
+                        direction = text.replace("(", "").replace(")", "")
+                                .replace("（", "").replace("）", "").trim();
+                    }
+                    if (subItemTime.isEmpty() && hasTransitTimeText(text)) {
+                        subItemTime = text;
+                    }
+                    if (subItemNextStation.isEmpty()) {
+                        subItemNextStation = extractNextStationFromText(text);
                     }
                 }
             }
-            String directionText = direction.isEmpty() ? "" : ("开往" + direction);
+            String directionText = direction.isEmpty() ? ""
+                    : (direction.startsWith("开往") ? direction : ("开往" + direction));
+            String etaFallback = firstNonEmpty(optStr(card, "etaText"), optStr(card, "eta"),
+                    optStr(card, "remainTimeText"), optStr(card, "arriveTime"));
+
             StringBuilder plan = new StringBuilder();
             JSONArray stages = card.optJSONArray("planData");
             if (stages != null) {
@@ -1026,9 +1299,10 @@ public final class FeedNormalizer {
                 }
             }
             String transitNodes = plan.length() > 640 ? "" : plan.toString();
-            JSONObject location = card.optJSONObject("location");
+            JSONObject location = optJsonObj(card, "location");
             int transitIndex = location == null ? -1 : location.optInt("index", -1);
             boolean riding = isTransitRiding(transitNodes, transitIndex);
+            String currentStage = currentTransitStage(transitNodes, transitIndex);
             int remainStations = -1;
             if (riding && location != null && location.has("remainStations") && !location.isNull("remainStations")) {
                 Object rawStops = location.opt("remainStations");
@@ -1045,19 +1319,102 @@ public final class FeedNormalizer {
             if (remainStations >= 0 && remaining.isEmpty()) {
                 remaining = "剩" + remainStations + "站";
             }
+            if (!hasTransitTimeText(remaining)) {
+                String extraTime = firstNonEmpty(subItemTime, etaFallback);
+                if (!extraTime.isEmpty()) {
+                    remaining = joinNonEmpty(" · ", remaining, extraTime);
+                }
+            }
+            int remainSeconds = extractTransitRemainSeconds(card, location, searchRoot,
+                    remaining, subItemTime, etaFallback);
+            if (remainSeconds <= 0 && searchRoot != root) {
+                remainSeconds = extractTransitRemainSeconds(null, null, root);
+            }
+
+            // Priority 1: explicit JSON keys
+            String nextStation = "";
+            JSONObject[] nsSources = {card, location, searchRoot, root};
+            for (JSONObject nsSrc : nsSources) {
+                if (nsSrc == null) {
+                    continue;
+                }
+                for (String key : TRANSIT_NEXT_STATION_KEYS) {
+                    String cand = optStr(nsSrc, key);
+                    if (!cand.isEmpty()) {
+                        nextStation = cand;
+                        break;
+                    }
+                }
+                if (!nextStation.isEmpty()) {
+                    break;
+                }
+            }
+            // Priority 2: subText station recognition (only when riding)
+            String subTextStation = riding ? extractStationFromSubText(station) : "";
+            if (nextStation.isEmpty() && !subTextStation.isEmpty()) {
+                nextStation = subTextStation;
+            }
+            // Priority 3: text extraction
+            if (nextStation.isEmpty()) {
+                nextStation = firstNonEmpty(
+                        extractNextStationFromText(instruction),
+                        subItemNextStation,
+                        extractNextStationFromText(remaining),
+                        extractNextStationFromText(tip)
+                );
+            }
+
             boolean offRoute = optFlag(card, "offRoute");
+            boolean stationPromotedToTitle = false;
+            String title;
+            if (!line.isEmpty() && !instruction.isEmpty()) {
+                title = joinNonEmpty(" · ", line, instruction);
+            } else if (!instruction.isEmpty()) {
+                title = instruction;
+            } else if (!line.isEmpty()) {
+                if (!station.isEmpty() && !TRANSIT_STOP_ONLY_PATTERN.matcher(station).matches()) {
+                    title = joinNonEmpty(" · ", line, station);
+                    stationPromotedToTitle = true;
+                } else {
+                    title = line;
+                }
+            } else {
+                title = joinNonEmpty(" · ", currentStage, station);
+                stationPromotedToTitle = true;
+            }
+
+            if (riding && !offRoute && !nextStation.isEmpty()) {
+                String lineHint = line.isEmpty() ? currentStage : line;
+                String promoted = applyTransitNextStationTitle(
+                        title, lineHint, instruction, nextStation, true, false);
+                if (promoted.contains(nextStation)) {
+                    title = promoted;
+                    if (station.equals(nextStation) || (!subTextStation.isEmpty() && subTextStation.equals(nextStation))) {
+                        stationPromotedToTitle = true;
+                    }
+                    remaining = stripRedundantNextStation(remaining, nextStation);
+                }
+            }
+
+            String stationPart = stationPromotedToTitle ? "" : station;
+            if (!stationPart.isEmpty() && title.contains(stationPart)) {
+                stationPart = "";
+            }
             String parsedBody = joinNonEmpty(" · ", directionText, remaining);
-            String detail = offRoute ? joinNonEmpty(" · ", "已偏航", optStr(card, "tip"))
+            String detail = offRoute ? joinNonEmpty(" · ", "已偏航", tip)
                     : (parsedBody.isEmpty() ? remaining : parsedBody);
-            String title = joinNonEmpty(" · ", line, instruction);
-            String body = joinNonEmpty(" · ", station, detail);
-            int remainSeconds = card.optInt("pathRemainTime", -1);
+            String body = joinNonEmpty(" · ", stationPart, detail);
+            if (!offRoute && remainSeconds > 0 && !hasTransitTimeText(body)) {
+                body = joinNonEmpty(" · ", body, formatTransitRemainMinutes(remainSeconds));
+            }
 
             JSONObject payload = new JSONObject();
             try {
                 payload.put("navMode", "transit");
                 putIfNotEmpty(payload, "title", title);
                 putIfNotEmpty(payload, "subTitle", body);
+                putIfNotEmpty(payload, "nextStation", nextStation);
+                putIfNotEmpty(payload, "transitLine", line);
                 if (!transitNodes.isEmpty()) {
                     payload.put("transitNodes", transitNodes);
                 }
@@ -1085,7 +1442,13 @@ public final class FeedNormalizer {
         }
 
         // Fallback infos payload (mirrors AmapSceneData.fromPayload TRANSIT).
-        JSONObject info = root.optJSONObject("infos");
+        JSONObject info = optJsonObj(searchRoot, "infos");
+        if (info == null && dataObj != null) {
+            info = optJsonObj(dataObj, "infos");
+        }
+        if (info == null && searchRoot != root) {
+            info = optJsonObj(root, "infos");
+        }
         if (info != null && info.has("startSecond") && info.has("endSecond")) {
             JSONObject endPayload = makeReasonPayload("infos_end");
             try {
@@ -1101,24 +1464,38 @@ public final class FeedNormalizer {
                     "end transit " + AMAP_PKG
             );
         }
-        JSONObject src = info != null ? info : root;
+        JSONObject src = info != null ? info : (dataObj != null ? dataObj : searchRoot);
         String line = firstNonEmpty(optStr(src, "lineName"), optStr(src, "routeName"));
         String titlePart = firstNonEmpty(optStr(src, "title"), optStr(src, "mainTitle"));
         String bodyPart = firstNonEmpty(optStr(src, "msg"), optStr(src, "content"), optStr(src, "subTitle"));
-        String next = firstNonEmpty(optStr(src, "nextStation"), optStr(src, "nextStopName"));
+        String next = firstNonEmpty(optStr(src, "nextStation"), optStr(src, "nextStationName"),
+                optStr(src, "nextStopName"));
+        String etaText = firstNonEmpty(optStr(src, "etaText"), optStr(src, "eta"));
         int stops = src.optInt("remainStations", src.optInt("leftStationCount", src.optInt("remainStopNum", -1)));
-        int remainSeconds = src.optInt("route_remain_time", src.optInt("remainTime", -1));
+        int remainSeconds = extractTransitRemainSeconds(src, null, searchRoot, bodyPart, etaText);
+        if (remainSeconds <= 0 && searchRoot != root) {
+            remainSeconds = extractTransitRemainSeconds(null, null, root);
+        }
         if (line.isEmpty() && titlePart.isEmpty() && bodyPart.isEmpty() && next.isEmpty() && stops < 0) {
             return null;
         }
-        String title = firstNonEmpty(joinNonEmpty(" · ", line, titlePart), "公交地铁导航");
-        String body = joinNonEmpty(" · ", bodyPart,
-                joinNonEmpty(" · ", next.isEmpty() ? "" : ("下一站 " + next), stops < 0 ? "" : ("剩 " + stops + " 站")));
+        String title = !next.isEmpty()
+                ? (line.isEmpty() ? ("下一站 " + next) : (line + " · 下一站 " + next))
+                : firstNonEmpty(joinNonEmpty(" · ", line, titlePart), "公交地铁导航");
+        String body = joinNonEmpty(" · ", bodyPart, stops < 0 ? "" : ("剩 " + stops + " 站"));
+        if (!hasTransitTimeText(body) && !etaText.isEmpty()) {
+            body = joinNonEmpty(" · ", body, etaText);
+        }
+        if (remainSeconds > 0 && !hasTransitTimeText(body)) {
+            body = joinNonEmpty(" · ", body, formatTransitRemainMinutes(remainSeconds));
+        }
         JSONObject payload = new JSONObject();
         try {
             payload.put("navMode", "transit");
             putIfNotEmpty(payload, "title", title);
             putIfNotEmpty(payload, "subTitle", body);
+            putIfNotEmpty(payload, "nextStation", next);
+            putIfNotEmpty(payload, "transitLine", line);
             payload.put("remainMeters", -1);
             payload.put("remainSeconds", remainSeconds);
             payload.put("progress", -1);
@@ -1135,11 +1512,79 @@ public final class FeedNormalizer {
         );
     }
 
+    public static FeedEnvelope normalizeAmapTransitText(String intentName, String rawTitle,
+                                                        String rawContent, long nowMs) {
+        String title = rawTitle == null ? "" : rawTitle.trim();
+        String content = rawContent == null ? "" : rawContent.trim();
+        if (content.startsWith("{")) {
+            return normalizeAmapTransit103(content, nowMs);
+        }
+        if (title.startsWith("{")) {
+            return normalizeAmapTransit103(title, nowMs);
+        }
+        if (title.isEmpty() && content.isEmpty()) {
+            return null;
+        }
+        boolean genericTitle = title.isEmpty() || "高德地图".equals(title) || "高德导航".equals(title);
+        boolean placeholderContent = content.isEmpty() || "高德地图".equals(content)
+                || content.contains("正在后台运行") || content.contains("后台定位");
+        if (genericTitle && placeholderContent) {
+            return null;
+        }
+        String nextStation = firstNonEmpty(
+                extractNextStationFromText(title),
+                extractNextStationFromText(content));
+        int remainSeconds = extractTransitRemainSeconds(null, null, null, title, content);
+        String all = title + " " + content;
+        String matchedLine = "";
+        Matcher lm = TRANSIT_LINE_TEXT_PATTERN.matcher(all);
+        if (lm.find()) {
+            matchedLine = lm.group(1);
+        }
+        boolean looksRiding = all.contains("地铁") || all.contains("号线") || all.contains("路")
+                || all.contains("公交") || all.contains("乘车") || all.contains("下一站")
+                || all.contains("即将到");
+        boolean isWalkOrOffRoute = title.contains("步行") || all.contains("偏航");
+        String outTitle = firstNonEmpty(title, content);
+        String outBody = title.isEmpty() ? "" : content;
+        if (!nextStation.isEmpty() && !outTitle.contains(nextStation) && looksRiding && !isWalkOrOffRoute) {
+            outTitle = applyTransitNextStationTitle(outTitle, matchedLine, outTitle, nextStation, true, false);
+            outBody = stripRedundantNextStation(outBody, nextStation);
+        }
+        if (remainSeconds > 0 && !hasTransitTimeText(outBody)) {
+            outBody = joinNonEmpty(" · ", outBody, formatTransitRemainMinutes(remainSeconds));
+        }
+        String safeIntent = (intentName == null || intentName.isEmpty()) ? "transit_notify_103" : intentName;
+        String sessionKey = "hook:" + AMAP_PKG + ":transit:default";
+        FeedEnvelope.DedupHint dedup = new FeedEnvelope.DedupHint(0, "", "", "", safeIntent, AMAP_PKG, false);
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("navMode", "transit");
+            putIfNotEmpty(payload, "title", outTitle);
+            putIfNotEmpty(payload, "subTitle", outBody);
+            putIfNotEmpty(payload, "nextStation", nextStation);
+            putIfNotEmpty(payload, "transitLine", matchedLine);
+            payload.put("remainMeters", -1);
+            payload.put("remainSeconds", remainSeconds);
+            payload.put("progress", -1);
+        } catch (JSONException ignored) {
+        }
+        return new FeedEnvelope(
+                FeedProtocolV1.PROTOCOL_VERSION, 0L, FeedProtocolV1.EVENT_UPSERT,
+                FeedProtocolV1.CH_AMAP_HOOK, AMAP_PKG, AMAP_PKG, sessionKey,
+                FeedProtocolV1.ID_SINGLETON, FeedProtocolV1.TPL_NAVI_TRANSIT, "536879184",
+                new FeedEnvelope.Lifecycle(FeedProtocolV1.STATE_ACTIVE, "", nowMs, nowMs,
+                        FeedProtocolV1.DEFAULT_TTL_TRANSIT_MS),
+                dedup, payload, Collections.<String, FeedEnvelope.AssetRef>emptyMap(),
+                FeedProtocolV1.TPL_NAVI_TRANSIT + " " + AMAP_PKG + " | " + truncate(outTitle, 30)
+        );
+    }
+
     private static boolean optFlag(JSONObject obj, String key) {
         return obj != null && (obj.optBoolean(key, false) || obj.optInt(key, 0) == 1);
     }
 
-    private static boolean isTransitRiding(String plan, int index) {
+    public static boolean isTransitRiding(String plan, int index) {
         if (plan == null || plan.isEmpty() || index < 0) {
             return false;
         }

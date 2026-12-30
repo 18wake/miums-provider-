@@ -32,7 +32,7 @@ import io.github.libxposed.api.XposedInterface;
 final class AmapDexKitResolver {
 
     private static final String PREF_NAME = "miums_verifier_dexkit_v1";
-    private static final String CACHE_SCHEMA = "v2";
+    private static final String CACHE_SCHEMA = "v3";
 
     static final String[] ALL_KEYS = {
             "wearable_are_enabled",
@@ -42,8 +42,14 @@ final class AmapDexKitResolver {
             "wearable_send_msg",
             "wearable_send_msg_sid",
             "wearable_send_lock",
+            "wearable_send_notify",
             "wearable_biz_end",
             "wearable_biz_end_sid",
+            "wearable_service_send_msg",
+            "wearable_service_send_notify",
+            "wearable_service_biz_end",
+            "route_notif_notify",
+            "route_notif_cancel",
             "traffic_is_support",
             "oppo_drive_is_support",
             "oppo_template_is_support",
@@ -194,6 +200,13 @@ final class AmapDexKitResolver {
                         MethodMatcher.create().paramCount(1).returnType("void").usingStrings("bizEnd, bizType=")));
                 putMethod(map, "wearable_biz_end_sid", findMethodInClass(wearableCls,
                         MethodMatcher.create().paramCount(1).returnType("void").usingStrings("bizEndWithSessionId, sessionId=")));
+                MethodData wearableSendNotify = findMethodInClass(wearableCls,
+                        MethodMatcher.create().paramCount(4).returnType("void").usingStrings("sendNotify#bizType="));
+                if (wearableSendNotify == null) {
+                    wearableSendNotify = findMethodInClass(wearableCls,
+                            MethodMatcher.create().name("sendNotify").paramCount(4).returnType("void"));
+                }
+                putMethod(map, "wearable_send_notify", wearableSendNotify);
             }
 
             MethodData trafficIsSupport = findSingleMethod(bridge, MethodMatcher.create()
@@ -273,6 +286,52 @@ final class AmapDexKitResolver {
                     .paramCount(0)
                     .returnType("com.autonavi.jni.eyrie.amap.tbt.NaviManager"));
             putMethod(map, "navi_manager_get_instance", naviInst);
+
+            // WearableService (Java IWearableService implementation; graceful degradation if missed)
+            ClassData wearableServiceCls = findSingleClass(bridge, ClassMatcher.create()
+                    .addInterface("com.amap.bundle.wearable.api.IWearableService"));
+            if (wearableServiceCls != null) {
+                putMethod(map, "wearable_service_send_msg", findMethodInClass(wearableServiceCls,
+                        MethodMatcher.create().name("sendMessage").paramCount(3).returnType("void")));
+                putMethod(map, "wearable_service_send_notify", findMethodInClass(wearableServiceCls,
+                        MethodMatcher.create().name("sendNotify").paramCount(4).returnType("void")));
+                putMethod(map, "wearable_service_biz_end", findMethodInClass(wearableServiceCls,
+                        MethodMatcher.create().name("bizEnd").paramTypes("int").returnType("void")));
+            } else {
+                putMethod(map, "wearable_service_send_msg", findSingleMethod(bridge,
+                        MethodMatcher.create().declaredClass("com.amap.bundle.wearable.WearableService")
+                                .name("sendMessage").paramCount(3).returnType("void")));
+                putMethod(map, "wearable_service_send_notify", findSingleMethod(bridge,
+                        MethodMatcher.create().declaredClass("com.amap.bundle.wearable.WearableService")
+                                .name("sendNotify").paramCount(4).returnType("void")));
+                putMethod(map, "wearable_service_biz_end", findSingleMethod(bridge,
+                        MethodMatcher.create().declaredClass("com.amap.bundle.wearable.WearableService")
+                                .name("bizEnd").paramTypes("int").returnType("void")));
+            }
+
+            // NotificationServiceAdapter (RouteNotification fallback for bus id=10000)
+            ClassData notifAdapterCls = findSingleClass(bridge, ClassMatcher.create()
+                    .usingStrings("NotificationServiceAdapter", "startNotifyService()"));
+            if (notifAdapterCls != null) {
+                MethodData notifNotify = findMethodInClass(notifAdapterCls,
+                        MethodMatcher.create().name("notify").paramCount(1).returnType("void"));
+                if (notifNotify == null) {
+                    notifNotify = findMethodInClass(notifAdapterCls,
+                            MethodMatcher.create().paramCount(1).returnType("void").usingStrings("notify("));
+                }
+                putMethod(map, "route_notif_notify", notifNotify);
+                putMethod(map, "route_notif_cancel", findMethodInClass(notifAdapterCls,
+                        MethodMatcher.create().name("cancel").paramTypes("int").returnType("void")));
+            } else {
+                putMethod(map, "route_notif_notify", findSingleMethod(bridge,
+                        MethodMatcher.create()
+                                .declaredClass("com.autonavi.minimap.route.common.notification.NotificationServiceAdapter")
+                                .name("notify").paramCount(1).returnType("void")));
+                putMethod(map, "route_notif_cancel", findSingleMethod(bridge,
+                        MethodMatcher.create()
+                                .declaredClass("com.autonavi.minimap.route.common.notification.NotificationServiceAdapter")
+                                .name("cancel").paramTypes("int").returnType("void")));
+            }
 
             if (!map.isEmpty()) {
                 saveCache(sp, stamp, map);

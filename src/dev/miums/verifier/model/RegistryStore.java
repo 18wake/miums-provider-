@@ -968,10 +968,10 @@ public final class RegistryStore {
                 }
                 sb.append("\n");
             }
-            long sinceSeq = Math.max(0L, feedSnap.latestSeq - 10L);
+            long sinceSeq = Math.max(0L, feedSnap.latestSeq - 50L);
             dev.miums.verifier.feed.FeedSessionRegistry.DeltaResult tailDelta =
-                    fm.getEventsSince(sinceSeq, 10);
-            sb.append("### 最近 Feed v1 标准化事件（尾部最多 10 条）\n\n");
+                    fm.getEventsSince(sinceSeq, 50);
+            sb.append("### 最近 Feed v1 标准化事件（尾部最多 50 条）\n\n");
             if (tailDelta.events.isEmpty()) {
                 sb.append(tailDelta.resetRequired
                         ? "（事件环形缓冲区已滚动或进程重启，暂无可回放尾部事件）\n\n"

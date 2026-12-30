@@ -4,6 +4,34 @@
 
 ---
 
+## v0.3.4 (`versionCode=11`)
+
+### 修复与改进
+- **修复高德地铁/公交第一段缺失剩余时间**：
+  - `FeedNormalizer.normalizeAmapTransit103` 新增多键与文案解析 `remainSeconds`，在 `subTitle` 缺少时间文案时自动补齐 `剩余N分钟` / `剩余H小时M分钟`（解决 `536879184_transit_lite.upk` 不渲染 `node_labels` 导致的剩余时间缺失）。
+  - `FeedSessionRegistry.upsertAmapTransit` 在高优先级公交/地铁（`priority=3`）更新时清理过期 CH2 驾车会话，避免旧驾车卡片覆盖当前公交/地铁导航。
+- **修复纯公交 / 步行去车站无卡片**：
+  - `FeedNormalizer` 放宽 `cardData` 过滤条件为单字段可用（不再要求 `mainText` 与 `title` 同时非空，仅在 `line`/`instruction`/`station` 全空时丢弃）。
+  - `AmapDexKitResolver` 升级 `CACHE_SCHEMA = "v3"`，新增 6 个 DexKit 目标：`wearable_send_notify`、`wearable_service_send_msg`、`wearable_service_send_notify`、`wearable_service_biz_end`、`route_notif_notify`、`route_notif_cancel`，均配备类名回退与未命中优雅降级。
+  - `AmapHooks` 补挂 `NativesModuleWearable#sendNotify`、`WearableService` 与 `NotificationServiceAdapter#notify/cancel`（`type=1` 兜底转发 `transitNotice`，`type=2/3` 自动让位撤回，兼容 `cancel(1)`）。
+  - `FeedSessionRegistry` 引入三级优先级（`transit_103`=3 > `transit_notify_103`=2 > `transit_notice_103`=1，15s 主通道保护），且 `transit_notice_103` 在 `ch4` 步行/骑行活动时自动抑制。
+- **地铁乘车大标题显示下一站名**：
+  - 支持 3 级提取 `nextStation`（JSON 字段 → 乘车段 `subText` 站名并排除 `N站` 站数 → 文案正则），并支持 30s 跨通道缓存与原位增强（保留 `transit_103` 原 `updatedAtMs`/TTL，防止低优先级兜底保活过期路线）。
+  - 乘车且未偏航时将大标题提升为 `<线路> · 下一站 <站名>` / `<线路> · 即将到达 <站名>`，同时去除副标题中重复的「下一站 <站名>」文案。
+- **诊断报告增强**：`RegistryStore` 第 5 节 Feed v1 最近事件尾部窗口由 10 条扩大至 50 条。
+- **版本同步**：`AndroidManifest.xml`（`versionCode=11`, `versionName=0.3.4`）与 `ControlProvider.METHOD_PING` 同步为 `0.3.4`。
+
+### 测试状态
+- **已验证（构建 / 主机单测 / 静态检查）**：
+  - 纯 Java 8 零 `android.*` 依赖检查通过（`FeedNormalizer.java`、`FeedSessionRegistry.java`）。
+  - 主机 JVM 测试全部通过：`TestFeedProtocolV1`（`ALL_FEED_V1_UNIT_TESTS_PASSED`）、`TestOHealthFeedConsumer`（`ALL_OHEALTH_FEED_CONSUMER_TESTS_PASSED`）、`TestAlignmentV2`（`ALL_ALIGNMENT_V2_TESTS_PASSED`）。
+  - 6 个新增 DexKit 锚点已对照反编译高德 `17.06` 静态核对存在。
+  - `MiUmsVerifier-v0.3.4.apk` 构建与本地签名一致性校验通过（与 `MiUmsVerifier-v0.3.3.apk` 同一证书）。
+- **待实机验证**：
+  - 高德 `16.16.6.2013` 运行时 6 个新增 DexKit 目标命中情况、实际 `cardData` 下一站字段键名及公交/地铁真机全流程（建议开启 `observe=true` 导出报告复核）。
+
+---
+
 ## v0.3.3 (`versionCode=10`)
 
 ### 修复与改进

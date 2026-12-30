@@ -48,7 +48,14 @@ public final class FeedSessionRegistry {
     }
 
     private static final String AMAP_DRIVE_SESSION_KEY = "ch2:com.autonavi.minimap:driving:default";
+    private static final String AMAP_TRANSIT_SESSION_KEY = "hook:com.autonavi.minimap:transit:default";
+    private static final String AMAP_TRANSIT_PREFIX = "hook:com.autonavi.minimap:transit:";
+    private static final String AMAP_DRIVE_PREFIX = "ch2:com.autonavi.minimap:driving:";
+    private static final String AMAP_CH4_WALK_PREFIX = "ch4:com.autonavi.minimap:walk:";
+    private static final String AMAP_CH4_RIDE_PREFIX = "ch4:com.autonavi.minimap:ride:";
     private static final long DRIVE_METRICS_TTL_MS = 15_000L;
+    private static final long TRANSIT_PRIMARY_GUARD_MS = 15_000L;
+    private static final long TRANSIT_NEXT_STATION_TTL_MS = 30_000L;
     private static final String[] DRIVE_DELTA_FIELDS = {
             "trafficLightStatus", "trafficLightDirection", "trafficLightRemainSeconds",
             "isLaneInfo", "directionCount", "iconType"
@@ -67,6 +74,8 @@ public final class FeedSessionRegistry {
     private int mDriveRemainSeconds = -1;
     private int mDriveProgress = -1;
     private long mDriveMetricsAtMs = 0L;
+    private String mTransitNextStation = "";
+    private long mTransitNextStationAtMs = 0L;
 
     public FeedSessionRegistry() {
         this(FeedProtocolV1.MAX_ACTIVE_SESSIONS, FeedProtocolV1.MAX_EVENT_LOG);
@@ -274,24 +283,213 @@ public final class FeedSessionRegistry {
         }
         synchronized (mLock) {
             pruneExpiredLocked(nowMs);
-            List<String> targets = new ArrayList<>();
-            for (String key : mActiveSessions.keySet()) {
-                if (key.startsWith(sessionKeyPrefix)) {
-                    targets.add(key);
+            return removeByPrefixLocked(sessionKeyPrefix, reason, nowMs);
+        }
+    }
+
+    private List<FeedEnvelope> removeByPrefixLocked(String sessionKeyPrefix, String reason, long nowMs) {
+        List<String> targets = new ArrayList<>();
+        for (String key : mActiveSessions.keySet()) {
+            if (key.startsWith(sessionKeyPrefix)) {
+                targets.add(key);
+            }
+        }
+        if (AMAP_DRIVE_SESSION_KEY.startsWith(sessionKeyPrefix)) {
+            clearDriveMetricsLocked();
+        }
+        if (AMAP_TRANSIT_SESSION_KEY.startsWith(sessionKeyPrefix)) {
+            clearTransitNextStationLocked();
+        }
+        List<FeedEnvelope> removed = new ArrayList<>();
+        for (String key : targets) {
+            FeedEnvelope ev = removeSessionLocked(key, null, nowMs, reason);
+            if (ev != null) {
+                removed.add(ev);
+            }
+        }
+        return removed;
+    }
+
+    private static int transitIntentPriority(String intentName) {
+        if ("transit_103".equals(intentName)) {
+            return 3;
+        }
+        if ("transit_notify_103".equals(intentName)) {
+            return 2;
+        }
+        if ("transit_notice_103".equals(intentName)) {
+            return 1;
+        }
+        return 0;
+    }
+
+    private void clearTransitNextStationLocked() {
+        mTransitNextStation = "";
+        mTransitNextStationAtMs = 0L;
+    }
+
+    private boolean hasActivePrefixLocked(String prefix) {
+        for (String key : mActiveSessions.keySet()) {
+            if (key.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public FeedEnvelope upsertAmapTransit(FeedEnvelope envelope, int priority, long nowMs) {
+        if (envelope == null || envelope.sessionKey.isEmpty()) {
+            return null;
+        }
+        synchronized (mLock) {
+            pruneExpiredLocked(nowMs);
+            if (FeedProtocolV1.EVENT_REMOVE.equals(envelope.eventType)) {
+                clearTransitNextStationLocked();
+                if (priority <= 1) {
+                    FeedEnvelope existing = mActiveSessions.get(AMAP_TRANSIT_SESSION_KEY);
+                    if (existing != null && "transit_notice_103".equals(existing.dedupHint.intentName)) {
+                        return removeSessionLocked(AMAP_TRANSIT_SESSION_KEY, envelope, nowMs);
+                    }
+                    return null;
+                }
+                return removeSessionLocked(envelope.sessionKey, envelope, nowMs);
+            }
+
+            String envNext = FeedEnvelope.optStr(envelope.payload, "nextStation", "");
+            if (!envNext.isEmpty()) {
+                mTransitNextStation = envNext;
+                mTransitNextStationAtMs = nowMs;
+            }
+
+            FeedEnvelope prev = mActiveSessions.get(AMAP_TRANSIT_SESSION_KEY);
+            int prevPriority = prev == null ? 0 : transitIntentPriority(prev.dedupHint.intentName);
+
+            if (priority < prevPriority && prev != null
+                    && (nowMs - prev.lifecycle.updatedAtMs) <= TRANSIT_PRIMARY_GUARD_MS) {
+                if (prevPriority == 3 && !envNext.isEmpty()) {
+                    String prevNodes = FeedEnvelope.optStr(prev.payload, "transitNodes", "");
+                    int prevIdx = prev.payload.optInt("transitIndex", -1);
+                    boolean prevOffRoute = prev.payload.optBoolean("offRoute", false);
+                    if (FeedNormalizer.isTransitRiding(prevNodes, prevIdx) && !prevOffRoute) {
+                        String prevNext = FeedEnvelope.optStr(prev.payload, "nextStation", "");
+                        if (!envNext.equals(prevNext)) {
+                            JSONObject merged = prev.payloadCopy();
+                            String oldTitle = FeedEnvelope.optStr(merged, "title", "");
+                            String lineHint = FeedEnvelope.optStr(merged, "transitLine", "");
+                            if (lineHint.isEmpty()) {
+                                lineHint = FeedNormalizer.currentTransitStage(prevNodes, prevIdx);
+                            }
+                            String newTitle = FeedNormalizer.applyTransitNextStationTitle(
+                                    oldTitle, lineHint, oldTitle, envNext, true, false);
+                            try {
+                                merged.put("nextStation", envNext);
+                                if (!newTitle.isEmpty()) {
+                                    merged.put("title", newTitle);
+                                }
+                            } catch (JSONException ignored) {
+                            }
+                            String newSummary = FeedProtocolV1.TPL_NAVI_TRANSIT + " "
+                                    + prev.effectivePkg + (newTitle.isEmpty() ? "" : (" | " + newTitle));
+                            FeedEnvelope enriched = prev.withMergedPayload(
+                                    merged, prev.lifecycle.updatedAtMs, newSummary).withEventSeq(++mLatestSeq);
+                            mActiveSessions.put(AMAP_TRANSIT_SESSION_KEY, enriched);
+                            appendEventLocked(enriched);
+                            return enriched;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            if (priority == 1) {
+                if (hasActivePrefixLocked(AMAP_CH4_WALK_PREFIX) || hasActivePrefixLocked(AMAP_CH4_RIDE_PREFIX)) {
+                    return null;
                 }
             }
-            if (AMAP_DRIVE_SESSION_KEY.startsWith(sessionKeyPrefix)) {
+
+            if (priority == 3) {
+                String nodes = FeedEnvelope.optStr(envelope.payload, "transitNodes", "");
+                int idx = envelope.payload.optInt("transitIndex", -1);
+                boolean offRoute = envelope.payload.optBoolean("offRoute", false);
+                boolean riding = FeedNormalizer.isTransitRiding(nodes, idx);
+                int prevIdx = prev == null ? -1 : prev.payload.optInt("transitIndex", -1);
+                if (!riding || (prev != null && prevPriority == 3 && prevIdx >= 0 && idx >= 0 && prevIdx != idx)) {
+                    if (envNext.isEmpty()) {
+                        clearTransitNextStationLocked();
+                    }
+                } else if (riding && !offRoute && envNext.isEmpty()
+                        && !mTransitNextStation.isEmpty()
+                        && (nowMs - mTransitNextStationAtMs) <= TRANSIT_NEXT_STATION_TTL_MS) {
+                    JSONObject merged = envelope.payloadCopy();
+                    String oldTitle = FeedEnvelope.optStr(merged, "title", "");
+                    String lineHint = FeedEnvelope.optStr(merged, "transitLine", "");
+                    if (lineHint.isEmpty()) {
+                        lineHint = FeedNormalizer.currentTransitStage(nodes, idx);
+                    }
+                    String newTitle = FeedNormalizer.applyTransitNextStationTitle(
+                            oldTitle, lineHint, oldTitle, mTransitNextStation, true, false);
+                    try {
+                        merged.put("nextStation", mTransitNextStation);
+                        if (!newTitle.isEmpty()) {
+                            merged.put("title", newTitle);
+                        }
+                    } catch (JSONException ignored) {
+                    }
+                    String newSummary = FeedProtocolV1.TPL_NAVI_TRANSIT + " "
+                            + envelope.effectivePkg + (newTitle.isEmpty() ? "" : (" | " + newTitle));
+                    envelope = envelope.withMergedPayload(merged, envelope.lifecycle.updatedAtMs, newSummary);
+                }
+                removeByPrefixLocked(AMAP_DRIVE_PREFIX, "transit_takeover", nowMs);
+            }
+
+            return upsertLocked(envelope, nowMs);
+        }
+    }
+
+    public FeedEnvelope removeAmapTransitNoticeFallback(String reason, long nowMs) {
+        synchronized (mLock) {
+            pruneExpiredLocked(nowMs);
+            if ("route_notice_cancel".equals(reason)) {
+                clearTransitNextStationLocked();
+            }
+            FeedEnvelope existing = mActiveSessions.get(AMAP_TRANSIT_SESSION_KEY);
+            if (existing != null && "transit_notice_103".equals(existing.dedupHint.intentName)) {
+                return removeSessionLocked(AMAP_TRANSIT_SESSION_KEY, null, nowMs, reason);
+            }
+            return null;
+        }
+    }
+
+    private FeedEnvelope upsertLocked(FeedEnvelope envelope, long nowMs) {
+        FeedEnvelope prev = mActiveSessions.remove(envelope.sessionKey);
+        if (prev != null) {
+            unindexLocked(prev);
+            if (prev.lifecycle.postTimeMs > 0L) {
+                envelope = envelope.withPreservedPostTime(prev.lifecycle.postTimeMs);
+            }
+        }
+        FeedEnvelope stamped = envelope.withEventSeq(++mLatestSeq);
+        mActiveSessions.put(stamped.sessionKey, stamped);
+        indexLocked(stamped);
+        appendEventLocked(stamped);
+
+        while (mActiveSessions.size() > mMaxSessions) {
+            Iterator<Map.Entry<String, FeedEnvelope>> it = mActiveSessions.entrySet().iterator();
+            if (!it.hasNext()) {
+                break;
+            }
+            FeedEnvelope evicted = it.next().getValue();
+            it.remove();
+            unindexLocked(evicted);
+            if (AMAP_DRIVE_SESSION_KEY.equals(evicted.sessionKey)) {
                 clearDriveMetricsLocked();
             }
-            List<FeedEnvelope> removed = new ArrayList<>();
-            for (String key : targets) {
-                FeedEnvelope ev = removeSessionLocked(key, null, nowMs, reason);
-                if (ev != null) {
-                    removed.add(ev);
-                }
+            if (AMAP_TRANSIT_SESSION_KEY.equals(evicted.sessionKey)) {
+                clearTransitNextStationLocked();
             }
-            return removed;
+            appendEventLocked(evicted.asRemoved(nowMs, "evicted_lru").withEventSeq(++mLatestSeq));
         }
+        return stamped;
     }
 
     public FeedEnvelope updateAmapDriveMetrics(int totalDist, int remainDist, int remainTime, long nowMs) {
@@ -368,6 +566,7 @@ public final class FeedSessionRegistry {
             mEntityIdIndex.clear();
             mCh2IntentIndex.clear();
             clearDriveMetricsLocked();
+            clearTransitNextStationLocked();
             FeedEnvelope clear = new FeedEnvelope(
                     FeedProtocolV1.PROTOCOL_VERSION,
                     ++mLatestSeq,
@@ -464,6 +663,9 @@ public final class FeedSessionRegistry {
                                              long nowMs, String reason) {
         if (AMAP_DRIVE_SESSION_KEY.equals(sessionKey)) {
             clearDriveMetricsLocked();
+        }
+        if (AMAP_TRANSIT_SESSION_KEY.equals(sessionKey)) {
+            clearTransitNextStationLocked();
         }
         FeedEnvelope existing = mActiveSessions.remove(sessionKey);
         if (existing != null) {

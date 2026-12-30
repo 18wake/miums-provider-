@@ -263,6 +263,11 @@ final class AmapHooks {
         hooked += hookWearableObserve(cl, res, "wearable_send_msg_sid", "sendMessageWithSessionId", -1, 1);
         hooked += hookWearableObserve(cl, res, "wearable_biz_end", "bizEnd", 0, -1);
         hooked += hookWearableObserve(cl, res, "wearable_biz_end_sid", "bizEndWithSessionId", -1, 0);
+        hooked += hookWearableSendNotify(cl, res, "wearable_send_notify", "sendNotify");
+        hooked += hookWearableObserve(cl, res, "wearable_service_send_msg", "WearableService.sendMessage", 0, 1);
+        hooked += hookWearableSendNotify(cl, res, "wearable_service_send_notify", "WearableService.sendNotify");
+        hooked += hookWearableObserve(cl, res, "wearable_service_biz_end", "WearableService.bizEnd", 0, -1);
+        hooked += hookRouteNotification(cl, res);
 
         Method mSendLock = AmapDexKitResolver.loadMethod(cl, res.targets.get("wearable_send_lock"));
         if (mSendLock != null) {
@@ -474,13 +479,16 @@ final class AmapHooks {
                         if (bizType == 111) {
                             ensureNaviObserverRegistered();
                         }
-                    } else if ("wearable_biz_begin_data".equals(key) || "wearable_send_msg".equals(key)) {
+                    } else if ("wearable_biz_begin_data".equals(key)
+                            || "wearable_send_msg".equals(key)
+                            || "wearable_service_send_msg".equals(key)) {
                         if (bizType == 103 && !data.isEmpty()) {
                             reportAmapFeedAsync("transit", 103, 0, data);
                         } else if (bizType == 111) {
                             ensureNaviObserverRegistered();
                         }
-                    } else if ("wearable_biz_end".equals(key)) {
+                    } else if ("wearable_biz_end".equals(key)
+                            || "wearable_service_biz_end".equals(key)) {
                         if (bizType == 111) {
                             sLastNaviMetricsSentMs = 0L;
                             sLastNaviRemainDist = -1;
@@ -496,6 +504,112 @@ final class AmapHooks {
                 return PROCEED;
             }
         }) ? 1 : 0;
+    }
+
+    private static int hookWearableSendNotify(ClassLoader cl, AmapDexKitResolver.Result res,
+                                              final String key, final String label) {
+        Method m = AmapDexKitResolver.loadMethod(cl, res.targets.get(key));
+        if (m == null) {
+            return 0;
+        }
+        return Xp.hookExecutable(m, new Xp.MethodHook() {
+            @Override
+            protected Object before(XposedInterface.Chain chain) {
+                VerifierConfig cfg = currentConfig();
+                int bizType = toIntArg(chain, 0, -1);
+                String title = (chain.getArgs().size() > 1 && chain.getArg(1) != null)
+                        ? String.valueOf(chain.getArg(1)) : "";
+                String content = (chain.getArgs().size() > 2 && chain.getArg(2) != null)
+                        ? String.valueOf(chain.getArg(2)) : "";
+                if (cfg.hookObserve) {
+                    reportEventAsync(label, String.valueOf(bizType),
+                            "biz=" + bizType + " title=" + title, content);
+                }
+                if (cfg.anyAmapHookEnabled() && bizType == 103
+                        && (!title.isEmpty() || !content.isEmpty())) {
+                    try {
+                        JSONObject payload = new JSONObject();
+                        payload.put("title", title);
+                        payload.put("content", content);
+                        reportAmapFeedAsync("transitNotify", 103, 0, payload.toString());
+                    } catch (Throwable ignored) {
+                    }
+                }
+                return PROCEED;
+            }
+        }) ? 1 : 0;
+    }
+
+    private static int hookRouteNotification(ClassLoader cl, AmapDexKitResolver.Result res) {
+        int count = 0;
+        Method mNotify = AmapDexKitResolver.loadMethod(cl, res.targets.get("route_notif_notify"));
+        if (mNotify != null) {
+            if (Xp.hookExecutable(mNotify, new Xp.MethodHook() {
+                @Override
+                protected Object before(XposedInterface.Chain chain) {
+                    VerifierConfig cfg = currentConfig();
+                    if (!cfg.hookObserve && !cfg.anyAmapHookEnabled()) {
+                        return PROCEED;
+                    }
+                    if (chain.getArgs().isEmpty()) {
+                        return PROCEED;
+                    }
+                    Object notice = chain.getArg(0);
+                    if (notice == null) {
+                        return PROCEED;
+                    }
+                    try {
+                        Class<?> cls = notice.getClass();
+                        Object typeObj = cls.getMethod("getType").invoke(notice);
+                        int type = typeObj instanceof Number ? ((Number) typeObj).intValue() : -1;
+                        Object titleObj = cls.getMethod("getTitle").invoke(notice);
+                        Object contentObj = cls.getMethod("getContent").invoke(notice);
+                        String title = titleObj == null ? "" : String.valueOf(titleObj);
+                        String content = contentObj == null ? "" : String.valueOf(contentObj);
+                        if (cfg.hookObserve) {
+                            reportEventAsync("RouteNotification.notify", "type=" + type,
+                                    title + " | " + content, "");
+                        }
+                        if (cfg.anyAmapHookEnabled()) {
+                            if (type == 1) {
+                                JSONObject payload = new JSONObject();
+                                payload.put("routeType", 1);
+                                payload.put("title", title);
+                                payload.put("content", content);
+                                reportAmapFeedAsync("transitNotice", 103, 1, payload.toString());
+                            } else if (type == 2 || type == 3) {
+                                reportAmapFeedAsync("transitNoticeYield", 103, type, "");
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    return PROCEED;
+                }
+            })) {
+                count++;
+            }
+        }
+        Method mCancel = AmapDexKitResolver.loadMethod(cl, res.targets.get("route_notif_cancel"));
+        if (mCancel != null) {
+            if (Xp.hookExecutable(mCancel, new Xp.MethodHook() {
+                @Override
+                protected Object before(XposedInterface.Chain chain) {
+                    VerifierConfig cfg = currentConfig();
+                    int type = toIntArg(chain, 0, -1);
+                    if (cfg.hookObserve) {
+                        reportEventAsync("RouteNotification.cancel", "type=" + type,
+                                "cancel type=" + type, "");
+                    }
+                    if (cfg.anyAmapHookEnabled() && type == 1) {
+                        reportAmapFeedAsync("transitNoticeCancel", 103, 1, "");
+                    }
+                    return PROCEED;
+                }
+            })) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static int hookDeviceSupportObserve(ClassLoader cl, AmapDexKitResolver.Result res,

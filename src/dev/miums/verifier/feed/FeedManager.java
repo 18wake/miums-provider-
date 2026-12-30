@@ -274,10 +274,66 @@ public final class FeedManager {
         if ("transit".equals(action) && bizType == 103) {
             FeedEnvelope env = FeedNormalizer.normalizeAmapTransit103(dataJson, now);
             if (env != null) {
-                FeedEnvelope stamped = mRegistry.upsert(env, now);
+                FeedEnvelope stamped = mRegistry.upsertAmapTransit(env, 3, now);
                 if (stamped != null) {
                     onMutated(stamped.eventType, stamped.sourceChannel, stamped.eventSeq);
                 }
+            }
+            return;
+        }
+        if ("transitNotify".equals(action) && bizType == 103) {
+            if (dataJson == null || dataJson.isEmpty()) {
+                return;
+            }
+            try {
+                JSONObject obj = new JSONObject(dataJson);
+                String title = obj.optString("title", "");
+                String content = obj.optString("content", "");
+                FeedEnvelope env = FeedNormalizer.normalizeAmapTransitText(
+                        "transit_notify_103", title, content, now);
+                if (env != null) {
+                    int prio = "transit_103".equals(env.dedupHint.intentName) ? 3 : 2;
+                    FeedEnvelope stamped = mRegistry.upsertAmapTransit(env, prio, now);
+                    if (stamped != null) {
+                        onMutated(stamped.eventType, stamped.sourceChannel, stamped.eventSeq);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        if ("transitNotice".equals(action) && bizType == 103) {
+            if (dataJson == null || dataJson.isEmpty()) {
+                return;
+            }
+            try {
+                JSONObject obj = new JSONObject(dataJson);
+                String title = obj.optString("title", "");
+                String content = obj.optString("content", "");
+                FeedEnvelope env = FeedNormalizer.normalizeAmapTransitText(
+                        "transit_notice_103", title, content, now);
+                if (env != null) {
+                    FeedEnvelope stamped = mRegistry.upsertAmapTransit(env, 1, now);
+                    if (stamped != null) {
+                        onMutated(stamped.eventType, stamped.sourceChannel, stamped.eventSeq);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        if ("transitNoticeCancel".equals(action) && bizType == 103) {
+            FeedEnvelope removed = mRegistry.removeAmapTransitNoticeFallback("route_notice_cancel", now);
+            if (removed != null) {
+                onMutated(FeedProtocolV1.EVENT_REMOVE, FeedProtocolV1.CH_AMAP_HOOK, removed.eventSeq);
+            }
+            return;
+        }
+        if ("transitNoticeYield".equals(action) && bizType == 103) {
+            FeedEnvelope removed = mRegistry.removeAmapTransitNoticeFallback(
+                    "route_notice_yield_" + dataType, now);
+            if (removed != null) {
+                onMutated(FeedProtocolV1.EVENT_REMOVE, FeedProtocolV1.CH_AMAP_HOOK, removed.eventSeq);
             }
             return;
         }
