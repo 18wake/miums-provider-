@@ -4,16 +4,25 @@ import android.content.ContentProviderClient;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Base64;
 
 import org.json.JSONObject;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
+import dalvik.system.InMemoryDexClassLoader;
 import dev.miums.verifier.model.VerifierConfig;
 import dev.miums.verifier.provider.ControlProvider;
 import dev.miums.verifier.provider.IntelligentIntentProvider;
@@ -28,11 +37,20 @@ final class AmapHooks {
 
     private static final long CONFIG_TTL_MS = 2000L;
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
+    private static final AtomicBoolean NAVI_OBSERVER_REGISTERED = new AtomicBoolean(false);
+    private static final Set<Class<?>> HOOKED_NAVI_RECEIVERS =
+            Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
     private static final ExecutorService TELEMETRY_EXEC = Executors.newSingleThreadExecutor();
 
     private static volatile Context sAppCtx;
     private static volatile VerifierConfig sCachedConfig = VerifierConfig.disabled();
     private static volatile long sLastConfigFetchMs = 0L;
+    private static volatile Method sNaviMgrGetInstance;
+    private static volatile Method sNaviMgrRegister;
+    private static volatile long sLastNaviMetricsSentMs = 0L;
+    private static volatile int sLastNaviRemainDist = -1;
+    private static volatile int sLastNaviRemainTime = -1;
+    private static volatile long sLastLaneInfoSentMs = 0L;
 
     private AmapHooks() {
     }
@@ -122,6 +140,29 @@ final class AmapHooks {
         });
     }
 
+    static void reportAmapFeedAsync(final String action, final int bizType,
+                                    final int dataType, final String dataJson) {
+        final Context ctx = sAppCtx;
+        if (ctx == null || action == null || action.isEmpty()) {
+            return;
+        }
+        TELEMETRY_EXEC.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Bundle extras = new Bundle();
+                    extras.putString("action", action);
+                    extras.putInt("bizType", bizType);
+                    extras.putInt("dataType", dataType);
+                    extras.putString("dataJson", dataJson == null ? "" : dataJson);
+                    ctx.getContentResolver().call(ControlProvider.URI,
+                            ControlProvider.METHOD_REPORT_AMAP_FEED, null, extras);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     static void install(final Context appCtx, final ClassLoader cl,
                         final XposedInterface xp, final String processName,
                         final VerifierConfig initialCfg) {
@@ -155,6 +196,47 @@ final class AmapHooks {
     private static int installResolvedHooks(final Context appCtx, ClassLoader cl, AmapDexKitResolver.Result res) {
         int hooked = 0;
 
+        // 0. NaviManager route metrics targets (DexKit resolved; graceful degradation if missed)
+        sNaviMgrGetInstance = AmapDexKitResolver.loadMethod(cl, res.targets.get("navi_manager_get_instance"));
+        sNaviMgrRegister = AmapDexKitResolver.loadMethod(cl, res.targets.get("navi_manager_register"));
+        if (sNaviMgrRegister != null) {
+            if (Xp.hookExecutable(sNaviMgrRegister, new Xp.MethodHook() {
+                @Override
+                protected Object before(XposedInterface.Chain chain) {
+                    if (chain.getArgs().isEmpty()) {
+                        return PROCEED;
+                    }
+                    Object receiver = chain.getArg(0);
+                    if (receiver == null) {
+                        return PROCEED;
+                    }
+                    Class<?> rc = receiver.getClass();
+                    if (HOOKED_NAVI_RECEIVERS.add(rc)) {
+                        try {
+                            Method onEvent = rc.getDeclaredMethod("onNaviEvent", String.class);
+                            Xp.hookExecutable(onEvent, new Xp.MethodHook() {
+                                @Override
+                                protected Object before(XposedInterface.Chain evChain) {
+                                    VerifierConfig cfg = currentConfig();
+                                    if (cfg.anyAmapHookEnabled() && !evChain.getArgs().isEmpty()) {
+                                        Object raw = evChain.getArg(0);
+                                        if (raw instanceof String) {
+                                            handleNaviEventJson((String) raw);
+                                        }
+                                    }
+                                    return PROCEED;
+                                }
+                            });
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    return PROCEED;
+                }
+            })) {
+                hooked++;
+            }
+        }
+
         // 1. wearable_are_enabled: Observe + Unlock Driving (111)
         Method mAreEnabled = AmapDexKitResolver.loadMethod(cl, res.targets.get("wearable_are_enabled"));
         if (mAreEnabled != null) {
@@ -174,7 +256,7 @@ final class AmapHooks {
             }
         }
 
-        // 2. Wearable AJX observe methods
+        // 2. Wearable AJX observe & Feed v1 forwarding methods
         hooked += hookWearableObserve(cl, res, "wearable_biz_begin", "bizBegin", 0, -1);
         hooked += hookWearableObserve(cl, res, "wearable_biz_begin_data", "bizBeginWithData", 0, 1);
         hooked += hookWearableObserve(cl, res, "wearable_send_msg", "sendMessage", 0, 1);
@@ -188,12 +270,29 @@ final class AmapHooks {
                 @Override
                 protected Object before(XposedInterface.Chain chain) {
                     VerifierConfig cfg = currentConfig();
+                    int bizType = toIntArg(chain, 0, -1);
+                    int dataType = toIntArg(chain, 1, -1);
+                    Object rawData = chain.getArgs().size() > 2 ? chain.getArg(2) : null;
+                    String data = rawData == null ? "" : String.valueOf(rawData);
                     if (cfg.hookObserve) {
-                        Object biz = chain.getArg(0);
-                        Object dt = chain.getArg(1);
-                        String data = String.valueOf(chain.getArg(2));
-                        reportEventAsync("sendLockScreenMessage", String.valueOf(biz),
-                                "biz=" + biz + " dataType=" + dt + " len=" + data.length(), data);
+                        reportEventAsync("sendLockScreenMessage", String.valueOf(bizType),
+                                "biz=" + bizType + " dataType=" + dataType + " len=" + data.length(), data);
+                    }
+                    if (cfg.anyAmapHookEnabled() && bizType == 111) {
+                        ensureNaviObserverRegistered();
+                        if (dataType == 1 || dataType == 4 || dataType == 5) {
+                            if (!data.isEmpty()) {
+                                reportAmapFeedAsync("lockScreen", 111, dataType, data);
+                            }
+                        } else if (dataType == 2) {
+                            long now = SystemClock.elapsedRealtime();
+                            if (now - sLastLaneInfoSentMs >= 3000L) {
+                                sLastLaneInfoSentMs = now;
+                                reportAmapFeedAsync("lockScreen", 111, 2, data.isEmpty() ? "{}" : data);
+                            }
+                        } else if (dataType == 6) {
+                            reportAmapFeedAsync("lockScreen", 111, 6, data.isEmpty() ? "{}" : data);
+                        }
                     }
                     return PROCEED;
                 }
@@ -349,7 +448,7 @@ final class AmapHooks {
     }
 
     private static int hookWearableObserve(ClassLoader cl, AmapDexKitResolver.Result res,
-                                            String key, final String label,
+                                            final String key, final String label,
                                             final int bizArgIdx, final int dataArgIdx) {
         Method m = AmapDexKitResolver.loadMethod(cl, res.targets.get(key));
         if (m == null) {
@@ -358,16 +457,42 @@ final class AmapHooks {
         return Xp.hookExecutable(m, new Xp.MethodHook() {
             @Override
             protected Object before(XposedInterface.Chain chain) {
-                if (!currentConfig().hookObserve) {
-                    return PROCEED;
-                }
+                VerifierConfig cfg = currentConfig();
+                int bizType = bizArgIdx >= 0 ? toIntArg(chain, bizArgIdx, -1) : -1;
                 String biz = (bizArgIdx >= 0 && bizArgIdx < chain.getArgs().size())
                         ? String.valueOf(chain.getArg(bizArgIdx)) : "";
-                String data = (dataArgIdx >= 0 && dataArgIdx < chain.getArgs().size())
+                String data = (dataArgIdx >= 0 && dataArgIdx < chain.getArgs().size()
+                        && chain.getArg(dataArgIdx) != null)
                         ? String.valueOf(chain.getArg(dataArgIdx)) : "";
-                String sum = (biz.isEmpty() ? "" : "biz=" + biz + " ")
-                        + (data.isEmpty() ? "" : "len=" + data.length());
-                reportEventAsync(label, biz.isEmpty() ? label : biz, sum.trim(), data);
+                if (cfg.hookObserve) {
+                    String sum = (biz.isEmpty() ? "" : "biz=" + biz + " ")
+                            + (data.isEmpty() ? "" : "len=" + data.length());
+                    reportEventAsync(label, biz.isEmpty() ? label : biz, sum.trim(), data);
+                }
+                if (cfg.anyAmapHookEnabled()) {
+                    if ("wearable_biz_begin".equals(key)) {
+                        if (bizType == 111) {
+                            ensureNaviObserverRegistered();
+                        }
+                    } else if ("wearable_biz_begin_data".equals(key) || "wearable_send_msg".equals(key)) {
+                        if (bizType == 103 && !data.isEmpty()) {
+                            reportAmapFeedAsync("transit", 103, 0, data);
+                        } else if (bizType == 111) {
+                            ensureNaviObserverRegistered();
+                        }
+                    } else if ("wearable_biz_end".equals(key)) {
+                        if (bizType == 111) {
+                            sLastNaviMetricsSentMs = 0L;
+                            sLastNaviRemainDist = -1;
+                            sLastNaviRemainTime = -1;
+                            sLastLaneInfoSentMs = 0L;
+                            reportAmapFeedAsync("bizEnd", 111, 0, "");
+                        } else if (bizType == 101 || bizType == 102 || bizType == 103
+                                || bizType == 201 || bizType == 202) {
+                            reportAmapFeedAsync("bizEnd", bizType, 0, "");
+                        }
+                    }
+                }
                 return PROCEED;
             }
         }) ? 1 : 0;
@@ -481,6 +606,95 @@ final class AmapHooks {
             }
         }
         return false;
+    }
+
+    private static void ensureNaviObserverRegistered() {
+        final Method getInst = sNaviMgrGetInstance;
+        final Method reg = sNaviMgrRegister;
+        if (getInst == null || reg == null || !NAVI_OBSERVER_REGISTERED.compareAndSet(false, true)) {
+            return;
+        }
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Class<?>[] paramTypes = reg.getParameterTypes();
+                    if (paramTypes.length != 1) {
+                        NAVI_OBSERVER_REGISTERED.set(false);
+                        return;
+                    }
+                    Class<?> receiverBase = paramTypes[0];
+                    byte[] dex = Base64.decode(AmapNaviObserverDex.DATA, Base64.DEFAULT);
+                    ClassLoader loader = new InMemoryDexClassLoader(
+                            ByteBuffer.wrap(dex), receiverBase.getClassLoader());
+                    Class<?> observerCls = loader.loadClass("dev.miums.verifier.amap.NaviMetricsObserver");
+                    Consumer<String> sink = new Consumer<String>() {
+                        @Override
+                        public void accept(String event) {
+                            VerifierConfig cfg = currentConfig();
+                            if (cfg.anyAmapHookEnabled()) {
+                                handleNaviEventJson(event);
+                            }
+                        }
+                    };
+                    Object observer = observerCls.getConstructor(Consumer.class).newInstance(sink);
+                    Object mgr = getInst.invoke(null);
+                    if (mgr != null) {
+                        reg.invoke(mgr, observer);
+                        Xp.log("AmapHooks: NaviMetricsObserver registered");
+                    } else {
+                        NAVI_OBSERVER_REGISTERED.set(false);
+                    }
+                } catch (Throwable t) {
+                    NAVI_OBSERVER_REGISTERED.set(false);
+                    Xp.log("AmapHooks: NaviMetricsObserver failed: " + t.getClass().getSimpleName());
+                }
+            }
+        });
+    }
+
+    private static void handleNaviEventJson(String event) {
+        if (event == null || event.length() > 65536 || !event.contains("\"routeRemainDist\"")) {
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject(event);
+            if (root.optInt("eventType", -1) != 1) {
+                return;
+            }
+            int total = root.optInt("routeTotalDist", -1);
+            int remain = root.optInt("routeRemainDist", -1);
+            int time = root.optInt("routeRemainTime", -1);
+            if (remain < 0 || time < 0) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            boolean changed = (remain != sLastNaviRemainDist || time != sLastNaviRemainTime);
+            long elapsed = now - sLastNaviMetricsSentMs;
+            if (sLastNaviMetricsSentMs != 0L && (elapsed < 2000L || (!changed && elapsed < 10000L))) {
+                return;
+            }
+            sLastNaviMetricsSentMs = now;
+            sLastNaviRemainDist = remain;
+            sLastNaviRemainTime = time;
+            JSONObject compact = new JSONObject();
+            compact.put("routeTotalDist", total);
+            compact.put("routeRemainDist", remain);
+            compact.put("routeRemainTime", time);
+            reportAmapFeedAsync("naviMetrics", 111, 1, compact.toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static int toIntArg(XposedInterface.Chain chain, int index, int fallback) {
+        if (chain == null || index < 0 || index >= chain.getArgs().size()) {
+            return fallback;
+        }
+        Object arg = chain.getArg(index);
+        if (arg instanceof Number) {
+            return ((Number) arg).intValue();
+        }
+        return fallback;
     }
 
     private static String getAmapVersion(Context ctx) {

@@ -1,8 +1,10 @@
 package dev.miums.verifier.feed;
 
+import android.app.BroadcastOptions;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -237,6 +239,73 @@ public final class FeedManager {
         }
     }
 
+    public void ingestAmapHookFeed(String action, int bizType, int dataType, String dataJson) {
+        if (action == null || action.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if ("naviMetrics".equals(action)) {
+            if (dataJson == null || dataJson.isEmpty()) {
+                return;
+            }
+            try {
+                JSONObject obj = new JSONObject(dataJson);
+                int total = obj.optInt("routeTotalDist", -1);
+                int remain = obj.optInt("routeRemainDist", -1);
+                int time = obj.optInt("routeRemainTime", -1);
+                FeedEnvelope updated = mRegistry.updateAmapDriveMetrics(total, remain, time, now);
+                if (updated != null) {
+                    onMutated(updated.eventType, FeedProtocolV1.CH_AMAP_HOOK, updated.eventSeq);
+                }
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        if ("lockScreen".equals(action) && bizType == 111) {
+            JSONObject delta = FeedNormalizer.parseAmapDriveLockDelta(dataType, dataJson);
+            if (delta != null) {
+                FeedEnvelope updated = mRegistry.mergeAmapDriveDelta(delta, now);
+                if (updated != null) {
+                    onMutated(updated.eventType, FeedProtocolV1.CH_AMAP_HOOK, updated.eventSeq);
+                }
+            }
+            return;
+        }
+        if ("transit".equals(action) && bizType == 103) {
+            FeedEnvelope env = FeedNormalizer.normalizeAmapTransit103(dataJson, now);
+            if (env != null) {
+                FeedEnvelope stamped = mRegistry.upsert(env, now);
+                if (stamped != null) {
+                    onMutated(stamped.eventType, stamped.sourceChannel, stamped.eventSeq);
+                }
+            }
+            return;
+        }
+        if ("bizEnd".equals(action)) {
+            // Never end driving (111) on glasses channel bizEnd (113).
+            List<FeedEnvelope> removed;
+            if (bizType == 111) {
+                removed = mRegistry.removeByPrefix("ch2:com.autonavi.minimap:driving:", "amap_biz_end_111", now);
+            } else if (bizType == 103) {
+                removed = new java.util.ArrayList<>();
+                removed.addAll(mRegistry.removeByPrefix("hook:com.autonavi.minimap:transit:", "amap_biz_end_103", now));
+                removed.addAll(mRegistry.removeByPrefix("ch2:com.autonavi.minimap:transit:", "amap_biz_end_103", now));
+            } else if (bizType == 101) {
+                removed = mRegistry.removeByPrefix("ch4:com.autonavi.minimap:walk:", "amap_biz_end_101", now);
+            } else if (bizType == 102) {
+                removed = mRegistry.removeByPrefix("ch4:com.autonavi.minimap:ride:", "amap_biz_end_102", now);
+            } else if (bizType == 201 || bizType == 202) {
+                removed = mRegistry.removeByPrefix("ch4:com.autonavi.minimap:taxi:", "amap_biz_end_" + bizType, now);
+            } else {
+                return;
+            }
+            if (!removed.isEmpty()) {
+                FeedEnvelope last = removed.get(removed.size() - 1);
+                onMutated(FeedProtocolV1.EVENT_REMOVE, FeedProtocolV1.CH_AMAP_HOOK, last.eventSeq);
+            }
+        }
+    }
+
     public void clearAll() {
         long now = System.currentTimeMillis();
         FeedEnvelope clear = mRegistry.clearAll(now);
@@ -277,7 +346,12 @@ public final class FeedManager {
                     .putExtra("latestSeq", latestSeq)
                     .putExtra("eventType", eventType == null ? "" : eventType)
                     .putExtra("sourceChannel", sourceChannel == null ? "" : sourceChannel);
-            mAppCtx.sendBroadcast(signal);
+            if (Build.VERSION.SDK_INT >= 34) {
+                Bundle opts = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+                mAppCtx.sendBroadcast(signal, null, opts);
+            } else {
+                mAppCtx.sendBroadcast(signal);
+            }
         } catch (Throwable ignored) {
         }
         mMainHandler.post(new Runnable() {

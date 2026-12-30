@@ -4,6 +4,27 @@
 
 ---
 
+## v0.3.3 (`versionCode=10`)
+
+### 修复与改进
+- **修复授权消费端可见性与广播发送者身份校验**：
+  - `LiveFeedProvider.enforceConsumerAllowed` 优先校验 AMS 验证过的 `getCallingPackage()`（`com.heytap.health` / `dev.ohealth.bridge`），再回退 `pm.getPackagesForUid(uid)`，避免 ROM 应用列表/隐藏应用策略导致合法消费端被误拒。
+  - `FeedManager.onMutated` 在 Android 14+ 发送 `ACTION_FEED_CHANGED` 时附带 `BroadcastOptions.setShareIdentityEnabled(true)`，使消费端 `getSentFromPackage()` 可靠校验来源包名。
+- **新增 `AMAP_HOOK` 通道并接入高德 Hook 实时数据**：
+  - `FeedProtocolV1` 与 `LiveFeedProvider.getCapabilities` 新增 `AMAP_HOOK` 通道；`ControlProvider` 新增 `reportAmapFeed`（仅允许自身或 `com.autonavi.minimap` 调用），`ping` 版本更新为 `0.3.3`。
+  - `AmapDexKitResolver` 升级 `CACHE_SCHEMA = "v2"`，新增 `navi_manager_register` 与 `navi_manager_get_instance` 两个 DexKit 匹配目标（未命中时优雅降级）。
+  - `AmapHooks` 在 `anyAmapHookEnabled()` 为真时独立转发（不再依赖 `hookObserve` 追踪开关）：`103` 公交/地铁 `cardData`（含 `planData`、`location.index`、`remainStations`、`userStop`/`arrived`）、`111` 锁屏增量（红绿灯/车道/`directionCount`/`iconType`/`resetDrive`）、`NaviManager` `eventType==1` 全程剩余距离/时间/进度（节流 2s，被动 Hook + 按需注册 `AmapNaviObserverDex`）以及 `bizEnd`（`101/102/103/111/201/202`，`113` 不结束 `111`）。
+- **对齐 CH2 / CH4 / CH6 标准化字段与模板语义**：
+  - CH2 驾车标题统一为 `<distance><unit>后<operation>`（与 `AmapMessageParser` 一致），提取 `directionIcons` 数量为 `directionCount`，保持路口距离 `distanceMeters` 与全程剩余距离 `remainMeters` 严格分离。
+  - CH4 优先按 `eventBody.route_type` 判定步/骑行（`0`=walk, `1`=ride）后再计算 `sessionKey`；补齐 `route_total_dist` 进度计算、`icon`、`remain_length`（`stepMeters`）、`gpsSignalStatus`、`isOverview` 及 `isArrived`/`status==3` 结束判定；补齐高德打车（`536877203` / `ridehailing` / `rideHailingData`）`title`/`shortTitle`/`ticker`/`content`/`des`/`desc1` 提取。
+  - CH6 标准化载荷保留 `islandPicKey`，供消费端合成 `param_island.smallIslandArea.picInfo.pic`。
+  - `FeedSessionRegistry` 新增 15s 驾车全程指标缓存与合并、`mergeAmapDriveDelta`（不刷新 CH2 TTL，防止停更路线永存）及 `removeByPrefix`。
+
+### 测试状态
+- 待构建、签名一致性校验与主机 JVM 联调测试；实机验证（高德驾车/公交地铁/步骑/打车及 `MiUmsVerifier` 与 `OHealthBridge v2.107.1` 联调）待真机执行。
+
+---
+
 ## v0.3.2 (`versionCode=9`)
 
 ### 修复与改进

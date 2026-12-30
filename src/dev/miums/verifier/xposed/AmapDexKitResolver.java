@@ -32,7 +32,7 @@ import io.github.libxposed.api.XposedInterface;
 final class AmapDexKitResolver {
 
     private static final String PREF_NAME = "miums_verifier_dexkit_v1";
-    private static final String CACHE_SCHEMA = "v1";
+    private static final String CACHE_SCHEMA = "v2";
 
     static final String[] ALL_KEYS = {
             "wearable_are_enabled",
@@ -52,7 +52,9 @@ final class AmapDexKitResolver {
             "oppo_taxi_is_support",
             "trip_cloud_int",
             "trip_cloud_str",
-            "ajx_os_cls"
+            "ajx_os_cls",
+            "navi_manager_register",
+            "navi_manager_get_instance"
     };
 
     private static volatile boolean sLibAttempted = false;
@@ -257,6 +259,20 @@ final class AmapDexKitResolver {
             if (ajxOsCls != null) {
                 map.put("ajx_os_cls", new Target(ajxOsCls.getName(), "", null));
             }
+
+            MethodData naviReg = findSingleMethod(bridge, MethodMatcher.create()
+                    .declaredClass("com.autonavi.jni.eyrie.amap.tbt.NaviManager")
+                    .name("registerEventReceiver")
+                    .paramTypes("com.autonavi.jni.eyrie.amap.tbt.NaviEventReceiver")
+                    .returnType("void"));
+            putMethod(map, "navi_manager_register", naviReg);
+
+            MethodData naviInst = findSingleMethod(bridge, MethodMatcher.create()
+                    .declaredClass("com.autonavi.jni.eyrie.amap.tbt.NaviManager")
+                    .name("getInstance")
+                    .paramCount(0)
+                    .returnType("com.autonavi.jni.eyrie.amap.tbt.NaviManager"));
+            putMethod(map, "navi_manager_get_instance", naviInst);
 
             if (!map.isEmpty()) {
                 saveCache(sp, stamp, map);

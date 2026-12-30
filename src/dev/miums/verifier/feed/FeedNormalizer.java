@@ -1,5 +1,6 @@
 package dev.miums.verifier.feed;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -411,6 +412,7 @@ public final class FeedNormalizer {
             putIfNotEmpty(payload, "islandLeft", islandLeft);
             putIfNotEmpty(payload, "islandRight", islandRight);
             putIfNotEmpty(payload, "islandShort", islandShort);
+            putIfNotEmpty(payload, "islandPicKey", islandPicKey);
             payload.put("progress", progress);
             if (progressPoints > 0) {
                 payload.put("progressPoints", progressPoints);
@@ -579,9 +581,17 @@ public final class FeedNormalizer {
         String iconB64 = optStr(src, "navigationIcon");
         boolean iconChanged = src.optBoolean("isNavigationIconChanged", !iconB64.isEmpty());
         String distCombined = distanceText.isEmpty() ? "" : (distanceText + distanceUnit);
+        String combinedNavTitle;
+        if (!distCombined.isEmpty() && !operation.isEmpty()) {
+            combinedNavTitle = operation.contains(distCombined)
+                    ? operation
+                    : (distCombined + (operation.startsWith("后") ? "" : "后") + operation);
+        } else {
+            combinedNavTitle = !distCombined.isEmpty() ? distCombined : operation;
+        }
         String effectiveTitle = !mainTitle.isEmpty()
                 ? mainTitle
-                : firstNonEmpty(joinNonEmpty(" ", distCombined, operation), subTitle);
+                : firstNonEmpty(combinedNavTitle, subTitle);
 
         JSONObject payload = new JSONObject();
         try {
@@ -601,6 +611,10 @@ public final class FeedNormalizer {
             payload.put("remainSeconds", remainSeconds);
             payload.put("progress", progress);
             payload.put("isNavigationIconChanged", iconChanged);
+            JSONArray dirIcons = src.optJSONArray("directionIcons");
+            if (dirIcons != null && dirIcons.length() > 0) {
+                payload.put("directionCount", Math.min(dirIcons.length(), 32));
+            }
             putRawIfPresent(payload, src, "trafficLightStatus");
             putRawIfPresent(payload, src, "trafficLightDirection");
             putRawIfPresent(payload, src, "trafficLightRemainSeconds");
@@ -670,22 +684,41 @@ public final class FeedNormalizer {
         } catch (Throwable ignored) {
             return null;
         }
+        String safeTarget = safe(target);
+        String safeKey = safe(key);
         String serviceId = optStr(dataObj, "serviceId");
+        String serviceType = optStr(dataObj, "serviceType");
         String instanceId = optStr(dataObj, "serviceInstanceId");
         int eventType = dataObj.optInt("eventType", 1);
         JSONObject body = dataObj.optJSONObject("eventBody");
 
-        boolean isTaxi = target.toLowerCase(Locale.US).contains("taxi")
-                || key.toLowerCase(Locale.US).contains("taxi")
+        boolean isTaxi = safeTarget.toLowerCase(Locale.US).contains("taxi")
+                || safeKey.toLowerCase(Locale.US).contains("taxi")
+                || "rideHailingData".equalsIgnoreCase(safeKey)
+                || "ridehailing".equalsIgnoreCase(serviceType)
                 || "202".equals(serviceId)
+                || "536877203".equals(serviceId)
                 || (body != null && (body.has("plateNo") || body.has("orderStatus") || body.has("driverName")));
         String navMode = "drive";
-        String combinedHint = (target + " " + key).toLowerCase(Locale.US);
-        if (combinedHint.contains("walk") || "101".equals(serviceId)) {
-            navMode = "walk";
-        } else if (combinedHint.contains("ride") || combinedHint.contains("bike") || combinedHint.contains("cycle")
-                || "102".equals(serviceId)) {
-            navMode = "ride";
+        boolean unknownFootMode = false;
+        String combinedHint = (safeTarget + " " + safeKey).toLowerCase(Locale.US);
+        int routeType = (body != null && body.has("route_type") && !body.isNull("route_type"))
+                ? body.optInt("route_type", -1) : -1;
+        if (!isTaxi) {
+            if (routeType == 0) {
+                navMode = "walk";
+            } else if (routeType == 1) {
+                navMode = "ride";
+            } else if (combinedHint.contains("walk") || "101".equals(serviceId)) {
+                navMode = "walk";
+            } else if (combinedHint.contains("ride") || combinedHint.contains("bike") || combinedHint.contains("cycle")
+                    || "102".equals(serviceId)) {
+                navMode = "ride";
+            } else if ("navigation".equalsIgnoreCase(serviceType)
+                    && body != null && (body.has("first_desc") || body.has("second_desc"))) {
+                navMode = "walk";
+                unknownFootMode = true;
+            }
         }
 
         String scope = isTaxi ? "taxi" : navMode;
@@ -693,10 +726,13 @@ public final class FeedNormalizer {
         String idStrategy = !instanceId.isEmpty() ? FeedProtocolV1.ID_ENTITY : FeedProtocolV1.ID_SINGLETON;
         String sessionKey = "ch4:" + effPkg + ":" + scope + ":" + idPart;
         String templateType = isTaxi ? FeedProtocolV1.TPL_FOCUS_PROGRESS : FeedProtocolV1.TPL_NAVI_TURN;
-        String serviceIdHint = !serviceId.isEmpty() ? serviceId
-                : (AMAP_PKG.equals(effPkg) ? (isTaxi ? "536879321" : "536879184") : "");
+        String serviceIdHint = isTaxi
+                ? (AMAP_PKG.equals(effPkg) ? "536879321" : serviceId)
+                : (!serviceId.isEmpty() ? serviceId : (AMAP_PKG.equals(effPkg) ? "536879184" : ""));
 
-        boolean isEnd = (eventType == 2);
+        boolean arrived = body != null && (body.optBoolean("isArrived", false) || body.optInt("isArrived", 0) == 1);
+        boolean statusEnded = !isTaxi && body != null && body.optInt("status", -1) == 3;
+        boolean isEnd = (eventType == 2) || arrived || statusEnded;
         long ttlMs = FeedProtocolV1.DEFAULT_TTL_NAVI_MS;
         if (expired > nowMs && expired < Long.MAX_VALUE / 2) {
             ttlMs = clampTtl(expired - nowMs);
@@ -704,13 +740,22 @@ public final class FeedNormalizer {
             ttlMs = FeedProtocolV1.DEFAULT_TTL_FOCUS_MS;
         }
 
-        FeedEnvelope.DedupHint dedup = new FeedEnvelope.DedupHint(0, "", "", instanceId, key, effPkg, false);
+        FeedEnvelope.DedupHint dedup = new FeedEnvelope.DedupHint(0, "", "", instanceId, safeKey, effPkg, false);
         FeedEnvelope.Lifecycle lifecycle = new FeedEnvelope.Lifecycle(
                 isEnd ? FeedProtocolV1.STATE_CANCELLED : FeedProtocolV1.STATE_ACTIVE,
                 String.valueOf(eventType),
                 nowMs, nowMs, isEnd ? 0L : ttlMs);
 
         if (isEnd) {
+            String endReason = eventType == 2 ? "eventType_2" : (arrived ? "arrived" : "status_3");
+            JSONObject endPayload = makeReasonPayload(endReason);
+            try {
+                endPayload.put("navMode", scope);
+                if (arrived) {
+                    endPayload.put("arrived", true);
+                }
+            } catch (JSONException ignored) {
+            }
             return new FeedEnvelope(
                     FeedProtocolV1.PROTOCOL_VERSION,
                     0L,
@@ -724,49 +769,96 @@ public final class FeedNormalizer {
                     serviceIdHint,
                     lifecycle,
                     dedup,
-                    makeReasonPayload("eventType_2"),
+                    endPayload,
                     Collections.<String, FeedEnvelope.AssetRef>emptyMap(),
                     "end " + scope + " " + effPkg
             );
         }
 
         JSONObject payload = new JSONObject();
+        String summaryTitle = "";
         try {
-            putIfNotEmpty(payload, "target", target);
-            putIfNotEmpty(payload, "key", key);
+            putIfNotEmpty(payload, "target", safeTarget);
+            putIfNotEmpty(payload, "key", safeKey);
             putIfNotEmpty(payload, "serviceId", serviceId);
             payload.put("eventType", eventType);
             if (isTaxi) {
+                JSONObject params = (body != null && body.optJSONObject("param") != null)
+                        ? body.optJSONObject("param") : body;
+                putIfNotEmpty(payload, "navMode", "taxi");
                 putIfNotEmpty(payload, "scene", "carHailing");
                 putIfNotEmpty(payload, "business", "taxi");
-                if (body != null) {
-                    putIfNotEmpty(payload, "title", firstNonEmpty(optStr(body, "first_desc"), optStr(body, "plateNo")));
-                    putIfNotEmpty(payload, "content", optStr(body, "second_desc"));
-                    putIfNotEmpty(payload, "plateNumber", optStr(body, "plateNo"));
-                    putIfNotEmpty(payload, "driverName", optStr(body, "driverName"));
-                    putIfNotEmpty(payload, "stage", optStr(body, "orderStatus"));
-                    payload.put("progress", body.has("progress") && !body.isNull("progress")
-                            ? clampPercent(body.optInt("progress", -1)) : -1);
+                if (params != null) {
+                    String taxiTitle = firstNonEmpty(
+                            optStr(params, "title"),
+                            optStr(params, "shortTitle"),
+                            optStr(params, "ticker"),
+                            optStr(params, "first_desc"),
+                            optStr(params, "plateNo"));
+                    String taxiContent = firstNonEmpty(optStr(params, "content"), optStr(params, "second_desc"));
+                    String taxiDes = firstNonEmpty(optStr(params, "des"), optStr(params, "desc1"));
+                    String taxiSub = taxiContent;
+                    if (!taxiDes.isEmpty() && !taxiSub.contains(taxiDes)) {
+                        taxiSub = taxiSub.isEmpty() ? taxiDes : (taxiSub + " · " + taxiDes);
+                    }
+                    summaryTitle = taxiTitle;
+                    putIfNotEmpty(payload, "title", taxiTitle);
+                    putIfNotEmpty(payload, "content", taxiContent);
+                    putIfNotEmpty(payload, "desc1", taxiDes);
+                    putIfNotEmpty(payload, "subTitle", taxiSub);
+                    putIfNotEmpty(payload, "plateNumber", optStr(params, "plateNo"));
+                    putIfNotEmpty(payload, "driverName", optStr(params, "driverName"));
+                    putIfNotEmpty(payload, "stage", optStr(params, "orderStatus"));
+                    payload.put("progress", params.has("progress") && !params.isNull("progress")
+                            ? clampPercent(params.optInt("progress", -1)) : -1);
                 }
             } else {
                 putIfNotEmpty(payload, "navMode", navMode);
+                if (unknownFootMode) {
+                    payload.put("unknownFootMode", true);
+                }
                 if (body != null) {
-                    putIfNotEmpty(payload, "title", optStr(body, "first_desc"));
-                    putIfNotEmpty(payload, "mainTitle", optStr(body, "first_desc"));
-                    putIfNotEmpty(payload, "subTitle", optStr(body, "second_desc"));
-                    putIfNotEmpty(payload, "roadName", optStr(body, "second_desc"));
-                    payload.put("remainMeters", body.optInt("route_remain_dist", -1));
-                    payload.put("remainSeconds", body.optInt("route_remain_time", -1));
-                    payload.put("progress", body.has("progress") && !body.isNull("progress")
-                            ? clampPercent(body.optInt("progress", -1)) : -1);
+                    String firstDesc = optStr(body, "first_desc");
+                    String secondDesc = optStr(body, "second_desc");
+                    if (firstDesc.isEmpty() && !secondDesc.isEmpty()) {
+                        firstDesc = secondDesc;
+                        secondDesc = "";
+                    }
+                    summaryTitle = firstDesc;
+                    int remainMeters = body.optInt("route_remain_dist", body.optInt("route_remain_length", -1));
+                    int totalMeters = body.optInt("route_total_dist", body.optInt("route_total_length", -1));
+                    int remainSeconds = body.optInt("route_remain_time", -1);
+                    int progress = (body.has("progress") && !body.isNull("progress"))
+                            ? clampPercent(body.optInt("progress", -1)) : -1;
+                    if (progress < 0) {
+                        progress = computeRouteProgress(totalMeters, remainMeters);
+                    }
+                    putIfNotEmpty(payload, "title", firstDesc);
+                    putIfNotEmpty(payload, "mainTitle", firstDesc);
+                    putIfNotEmpty(payload, "subTitle", secondDesc);
+                    putIfNotEmpty(payload, "roadName", secondDesc);
+                    putIfNotEmpty(payload, "icon", optStr(body, "icon"));
+                    int stepMeters = body.optInt("remain_length", -1);
+                    if (stepMeters >= 0) {
+                        payload.put("stepMeters", stepMeters);
+                    }
+                    if (body.has("gpsSignalStatus") && !body.isNull("gpsSignalStatus")) {
+                        payload.put("gpsSignalStatus", body.optInt("gpsSignalStatus", -1));
+                    }
+                    if (body.has("isOverview") && !body.isNull("isOverview")) {
+                        payload.put("isOverview", body.optBoolean("isOverview", false)
+                                || body.optInt("isOverview", 0) == 1);
+                    }
+                    payload.put("remainMeters", remainMeters);
+                    payload.put("remainSeconds", remainSeconds);
+                    payload.put("progress", progress);
                 }
             }
         } catch (JSONException ignored) {
         }
 
         String sum = templateType + " " + effPkg + " scope=" + scope
-                + (body != null && !optStr(body, "first_desc").isEmpty()
-                ? (" | " + truncate(optStr(body, "first_desc"), 30)) : "");
+                + (!summaryTitle.isEmpty() ? (" | " + truncate(summaryTitle, 30)) : "");
 
         return new FeedEnvelope(
                 FeedProtocolV1.PROTOCOL_VERSION,
@@ -785,6 +877,295 @@ public final class FeedNormalizer {
                 Collections.<String, FeedEnvelope.AssetRef>emptyMap(),
                 sum
         );
+    }
+
+    private static final Pattern TRANSIT_STOP_COUNT = Pattern.compile(
+            "(?:(?:距离|距|目的地|终点|剩余|还剩|还有|还需|需要|剩|还差|再坐|再乘|约|大约)"
+                    + "\\s*(?:目的地|终点|下车|到站)?\\s*(?:还有|还剩|剩余|剩|余)?\\s*"
+                    + "(?:[0-9]{1,2}|[一二两三四五六七八九十])|[0-9]{1,2})"
+                    + "\\s*站(?:左右|路程)?(?:后)?(?:下车|到达)?");
+
+    public static int computeRouteProgress(int totalMeters, int remainMeters) {
+        if (totalMeters <= 0 || remainMeters < 0 || remainMeters > totalMeters) {
+            return -1;
+        }
+        return (int) ((totalMeters - remainMeters) * 100L / totalMeters);
+    }
+
+    public static JSONObject parseAmapDriveLockDelta(int dataType, String dataJson) {
+        if (dataJson == null || dataJson.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject out = new JSONObject();
+            if (dataType == 2) {
+                out.put("isLaneInfo", true);
+                return out;
+            }
+            if (dataType == 6) {
+                out.put("resetDrive", true);
+                return out;
+            }
+            if (dataType == 4) {
+                JSONArray arr = new JSONArray(dataJson.trim());
+                out.put("directionCount", Math.min(arr.length(), 32));
+                return out;
+            }
+            if (dataType == 5) {
+                JSONObject obj = new JSONObject(dataJson.trim());
+                int icon = obj.optInt("iconType", -1);
+                if (icon >= 0 && icon < 1000) {
+                    out.put("iconType", icon);
+                    return out;
+                }
+                return null;
+            }
+            if (dataType == 1) {
+                JSONObject obj = new JSONObject(dataJson.trim());
+                JSONArray statuses = obj.optJSONArray("statusInfos");
+                JSONObject item = (statuses != null && statuses.length() > 0) ? statuses.optJSONObject(0) : null;
+                if (item == null || item.optInt("showType", -1) != 2) {
+                    return null;
+                }
+                int status = item.optInt("status", -1);
+                int action = item.optInt("mainAction", -1);
+                out.put("trafficLightStatus", status == 2 || status == 3 ? 1
+                        : status == 4 || status == 5 ? 2 : status == 8 ? 3 : 0);
+                out.put("trafficLightDirection", action == 1 ? 2 : action == 2 ? 1 : action == 8 ? 3 : 0);
+                out.put("trafficLightRemainSeconds", item.optInt("remainTime", -1));
+                return out;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    public static FeedEnvelope normalizeAmapTransit103(String dataJson, long nowMs) {
+        if (dataJson == null || dataJson.trim().isEmpty()) {
+            return null;
+        }
+        JSONObject root;
+        try {
+            root = new JSONObject(dataJson);
+        } catch (Throwable ignored) {
+            return null;
+        }
+        String sessionKey = "hook:" + AMAP_PKG + ":transit:default";
+        JSONObject card = root.optJSONObject("cardData");
+        if (card == null) {
+            JSONObject inner = root.optJSONObject("data");
+            if (inner != null) {
+                card = inner.optJSONObject("cardData");
+            }
+        }
+        FeedEnvelope.DedupHint dedup = new FeedEnvelope.DedupHint(0, "", "", "", "transit_103", AMAP_PKG, false);
+
+        if (card != null) {
+            boolean userStop = optFlag(card, "userStop");
+            boolean arrived = optFlag(card, "arrived");
+            if (userStop || arrived) {
+                JSONObject endPayload = makeReasonPayload(arrived ? "arrived" : "userStop");
+                try {
+                    endPayload.put("navMode", "transit");
+                    if (arrived) {
+                        endPayload.put("arrived", true);
+                    }
+                } catch (JSONException ignored) {
+                }
+                return new FeedEnvelope(
+                        FeedProtocolV1.PROTOCOL_VERSION, 0L, FeedProtocolV1.EVENT_REMOVE,
+                        FeedProtocolV1.CH_AMAP_HOOK, AMAP_PKG, AMAP_PKG, sessionKey,
+                        FeedProtocolV1.ID_SINGLETON, FeedProtocolV1.TPL_NAVI_TRANSIT, "536879184",
+                        new FeedEnvelope.Lifecycle(FeedProtocolV1.STATE_CANCELLED, "", nowMs, nowMs, 0L),
+                        dedup, endPayload, Collections.<String, FeedEnvelope.AssetRef>emptyMap(),
+                        "end transit " + AMAP_PKG
+                );
+            }
+            String line = optStr(card, "mainText");
+            String instruction = optStr(card, "title");
+            if (line.isEmpty() || instruction.isEmpty()) {
+                return null; // Skip planData-only frames.
+            }
+            String station = optStr(card, "subText");
+            String remaining = optStr(card, "remainMessage");
+            String direction = "";
+            JSONArray subtitles = card.optJSONArray("subTitleItems");
+            if (subtitles != null) {
+                for (int i = 0; i < subtitles.length(); i++) {
+                    JSONObject item = subtitles.optJSONObject(i);
+                    if (item != null) {
+                        String text = optStr(item, "text");
+                        if (text.contains("方向")) {
+                            direction = text.replace("(", "").replace(")", "")
+                                    .replace("（", "").replace("）", "");
+                            break;
+                        }
+                    }
+                }
+            }
+            String directionText = direction.isEmpty() ? "" : ("开往" + direction);
+            StringBuilder plan = new StringBuilder();
+            JSONArray stages = card.optJSONArray("planData");
+            if (stages != null) {
+                for (int i = 0; i < stages.length() && i < 12; i++) {
+                    if (i > 0) {
+                        plan.append('|');
+                    }
+                    JSONObject stage = stages.optJSONObject(i);
+                    if (stage == null) {
+                        continue;
+                    }
+                    String stageText = optStr(stage, "text");
+                    String suffix = optStr(stage, "subText");
+                    if (stageText.isEmpty() && "bus_foot_a".equals(optStr(stage, "icon"))) {
+                        stageText = "步行" + suffix + "分";
+                    } else if (stageText.isEmpty()) {
+                        stageText = suffix;
+                    }
+                    plan.append(stageText);
+                }
+            }
+            String transitNodes = plan.length() > 640 ? "" : plan.toString();
+            JSONObject location = card.optJSONObject("location");
+            int transitIndex = location == null ? -1 : location.optInt("index", -1);
+            boolean riding = isTransitRiding(transitNodes, transitIndex);
+            int remainStations = -1;
+            if (riding && location != null && location.has("remainStations") && !location.isNull("remainStations")) {
+                Object rawStops = location.opt("remainStations");
+                if (rawStops instanceof Number) {
+                    double v = ((Number) rawStops).doubleValue();
+                    if (!Double.isNaN(v) && !Double.isInfinite(v) && v == Math.rint(v) && v >= 0 && v < 1000) {
+                        remainStations = (int) v;
+                    }
+                }
+            }
+            if (!riding) {
+                remaining = stripTransitStopCount(remaining);
+            }
+            if (remainStations >= 0 && remaining.isEmpty()) {
+                remaining = "剩" + remainStations + "站";
+            }
+            boolean offRoute = optFlag(card, "offRoute");
+            String parsedBody = joinNonEmpty(" · ", directionText, remaining);
+            String detail = offRoute ? joinNonEmpty(" · ", "已偏航", optStr(card, "tip"))
+                    : (parsedBody.isEmpty() ? remaining : parsedBody);
+            String title = joinNonEmpty(" · ", line, instruction);
+            String body = joinNonEmpty(" · ", station, detail);
+            int remainSeconds = card.optInt("pathRemainTime", -1);
+
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("navMode", "transit");
+                putIfNotEmpty(payload, "title", title);
+                putIfNotEmpty(payload, "subTitle", body);
+                if (!transitNodes.isEmpty()) {
+                    payload.put("transitNodes", transitNodes);
+                }
+                payload.put("transitIndex", transitIndex);
+                if (remainStations >= 0) {
+                    payload.put("remainStations", remainStations);
+                }
+                if (offRoute) {
+                    payload.put("offRoute", true);
+                }
+                payload.put("remainMeters", -1);
+                payload.put("remainSeconds", remainSeconds);
+                payload.put("progress", -1);
+            } catch (JSONException ignored) {
+            }
+            return new FeedEnvelope(
+                    FeedProtocolV1.PROTOCOL_VERSION, 0L, FeedProtocolV1.EVENT_UPSERT,
+                    FeedProtocolV1.CH_AMAP_HOOK, AMAP_PKG, AMAP_PKG, sessionKey,
+                    FeedProtocolV1.ID_SINGLETON, FeedProtocolV1.TPL_NAVI_TRANSIT, "536879184",
+                    new FeedEnvelope.Lifecycle(FeedProtocolV1.STATE_ACTIVE, "", nowMs, nowMs,
+                            FeedProtocolV1.DEFAULT_TTL_TRANSIT_MS),
+                    dedup, payload, Collections.<String, FeedEnvelope.AssetRef>emptyMap(),
+                    FeedProtocolV1.TPL_NAVI_TRANSIT + " " + AMAP_PKG + " | " + truncate(title, 30)
+            );
+        }
+
+        // Fallback infos payload (mirrors AmapSceneData.fromPayload TRANSIT).
+        JSONObject info = root.optJSONObject("infos");
+        if (info != null && info.has("startSecond") && info.has("endSecond")) {
+            JSONObject endPayload = makeReasonPayload("infos_end");
+            try {
+                endPayload.put("navMode", "transit");
+            } catch (JSONException ignored) {
+            }
+            return new FeedEnvelope(
+                    FeedProtocolV1.PROTOCOL_VERSION, 0L, FeedProtocolV1.EVENT_REMOVE,
+                    FeedProtocolV1.CH_AMAP_HOOK, AMAP_PKG, AMAP_PKG, sessionKey,
+                    FeedProtocolV1.ID_SINGLETON, FeedProtocolV1.TPL_NAVI_TRANSIT, "536879184",
+                    new FeedEnvelope.Lifecycle(FeedProtocolV1.STATE_CANCELLED, "", nowMs, nowMs, 0L),
+                    dedup, endPayload, Collections.<String, FeedEnvelope.AssetRef>emptyMap(),
+                    "end transit " + AMAP_PKG
+            );
+        }
+        JSONObject src = info != null ? info : root;
+        String line = firstNonEmpty(optStr(src, "lineName"), optStr(src, "routeName"));
+        String titlePart = firstNonEmpty(optStr(src, "title"), optStr(src, "mainTitle"));
+        String bodyPart = firstNonEmpty(optStr(src, "msg"), optStr(src, "content"), optStr(src, "subTitle"));
+        String next = firstNonEmpty(optStr(src, "nextStation"), optStr(src, "nextStopName"));
+        int stops = src.optInt("remainStations", src.optInt("leftStationCount", src.optInt("remainStopNum", -1)));
+        int remainSeconds = src.optInt("route_remain_time", src.optInt("remainTime", -1));
+        if (line.isEmpty() && titlePart.isEmpty() && bodyPart.isEmpty() && next.isEmpty() && stops < 0) {
+            return null;
+        }
+        String title = firstNonEmpty(joinNonEmpty(" · ", line, titlePart), "公交地铁导航");
+        String body = joinNonEmpty(" · ", bodyPart,
+                joinNonEmpty(" · ", next.isEmpty() ? "" : ("下一站 " + next), stops < 0 ? "" : ("剩 " + stops + " 站")));
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("navMode", "transit");
+            putIfNotEmpty(payload, "title", title);
+            putIfNotEmpty(payload, "subTitle", body);
+            payload.put("remainMeters", -1);
+            payload.put("remainSeconds", remainSeconds);
+            payload.put("progress", -1);
+        } catch (JSONException ignored) {
+        }
+        return new FeedEnvelope(
+                FeedProtocolV1.PROTOCOL_VERSION, 0L, FeedProtocolV1.EVENT_UPSERT,
+                FeedProtocolV1.CH_AMAP_HOOK, AMAP_PKG, AMAP_PKG, sessionKey,
+                FeedProtocolV1.ID_SINGLETON, FeedProtocolV1.TPL_NAVI_TRANSIT, "536879184",
+                new FeedEnvelope.Lifecycle(FeedProtocolV1.STATE_ACTIVE, "", nowMs, nowMs,
+                        FeedProtocolV1.DEFAULT_TTL_TRANSIT_MS),
+                dedup, payload, Collections.<String, FeedEnvelope.AssetRef>emptyMap(),
+                FeedProtocolV1.TPL_NAVI_TRANSIT + " " + AMAP_PKG + " | " + truncate(title, 30)
+        );
+    }
+
+    private static boolean optFlag(JSONObject obj, String key) {
+        return obj != null && (obj.optBoolean(key, false) || obj.optInt(key, 0) == 1);
+    }
+
+    private static boolean isTransitRiding(String plan, int index) {
+        if (plan == null || plan.isEmpty() || index < 0) {
+            return false;
+        }
+        String[] stages = plan.split("\\|", -1);
+        if (index >= stages.length) {
+            return false;
+        }
+        String current = stages[index].trim();
+        if (current.isEmpty()) {
+            return false;
+        }
+        return !(current.contains("步行") || current.contains("换乘")
+                || current.contains("进站") || current.contains("前往车站")
+                || current.contains("候车") || current.contains("等待上车")
+                || current.contains("起点") || current.contains("出站")
+                || current.equals("目的地") || current.contains("到达目的地") || current.contains("终点"));
+    }
+
+    private static String stripTransitStopCount(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        String cleaned = TRANSIT_STOP_COUNT.matcher(text).replaceAll("");
+        cleaned = cleaned.replaceAll("\\s+", " ").trim();
+        cleaned = cleaned.replaceAll("^[·,，、;；/|\\-]+\\s*|\\s*[·,，、;；/|\\-]+$", "").trim();
+        return cleaned;
     }
 
     public static String sniffImageMime(byte[] data) {

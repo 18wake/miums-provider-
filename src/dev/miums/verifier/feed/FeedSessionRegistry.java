@@ -47,6 +47,13 @@ public final class FeedSessionRegistry {
         }
     }
 
+    private static final String AMAP_DRIVE_SESSION_KEY = "ch2:com.autonavi.minimap:driving:default";
+    private static final long DRIVE_METRICS_TTL_MS = 15_000L;
+    private static final String[] DRIVE_DELTA_FIELDS = {
+            "trafficLightStatus", "trafficLightDirection", "trafficLightRemainSeconds",
+            "isLaneInfo", "directionCount", "iconType"
+    };
+
     private final Object mLock = new Object();
     private final int mMaxSessions;
     private final int mMaxEventLog;
@@ -56,6 +63,10 @@ public final class FeedSessionRegistry {
     private final Map<String, Set<String>> mCh2IntentIndex = new LinkedHashMap<>();
     private final Deque<FeedEnvelope> mEventLog = new ArrayDeque<>();
     private long mLatestSeq = 0L;
+    private int mDriveRemainMeters = -1;
+    private int mDriveRemainSeconds = -1;
+    private int mDriveProgress = -1;
+    private long mDriveMetricsAtMs = 0L;
 
     public FeedSessionRegistry() {
         this(FeedProtocolV1.MAX_ACTIVE_SESSIONS, FeedProtocolV1.MAX_EVENT_LOG);
@@ -90,6 +101,9 @@ public final class FeedSessionRegistry {
                     }
                 }
             }
+            if (AMAP_DRIVE_SESSION_KEY.equals(envelope.sessionKey)) {
+                envelope = enrichDriveUpsertLocked(envelope, prev, nowMs);
+            }
             FeedEnvelope stamped = envelope.withEventSeq(++mLatestSeq);
             mActiveSessions.put(stamped.sessionKey, stamped);
             indexLocked(stamped);
@@ -103,6 +117,9 @@ public final class FeedSessionRegistry {
                 FeedEnvelope evicted = it.next().getValue();
                 it.remove();
                 unindexLocked(evicted);
+                if (AMAP_DRIVE_SESSION_KEY.equals(evicted.sessionKey)) {
+                    clearDriveMetricsLocked();
+                }
                 appendEventLocked(evicted.asRemoved(nowMs, "evicted_lru").withEventSeq(++mLatestSeq));
             }
             return stamped;
@@ -251,12 +268,106 @@ public final class FeedSessionRegistry {
         }
     }
 
+    public List<FeedEnvelope> removeByPrefix(String sessionKeyPrefix, String reason, long nowMs) {
+        if (sessionKeyPrefix == null || sessionKeyPrefix.isEmpty()) {
+            return Collections.emptyList();
+        }
+        synchronized (mLock) {
+            pruneExpiredLocked(nowMs);
+            List<String> targets = new ArrayList<>();
+            for (String key : mActiveSessions.keySet()) {
+                if (key.startsWith(sessionKeyPrefix)) {
+                    targets.add(key);
+                }
+            }
+            if (AMAP_DRIVE_SESSION_KEY.startsWith(sessionKeyPrefix)) {
+                clearDriveMetricsLocked();
+            }
+            List<FeedEnvelope> removed = new ArrayList<>();
+            for (String key : targets) {
+                FeedEnvelope ev = removeSessionLocked(key, null, nowMs, reason);
+                if (ev != null) {
+                    removed.add(ev);
+                }
+            }
+            return removed;
+        }
+    }
+
+    public FeedEnvelope updateAmapDriveMetrics(int totalDist, int remainDist, int remainTime, long nowMs) {
+        if (remainDist < 0 || remainTime < 0) {
+            return null;
+        }
+        int progress = FeedNormalizer.computeRouteProgress(totalDist, remainDist);
+        synchronized (mLock) {
+            pruneExpiredLocked(nowMs);
+            mDriveRemainMeters = remainDist;
+            mDriveRemainSeconds = remainTime;
+            mDriveProgress = progress;
+            mDriveMetricsAtMs = nowMs;
+
+            FeedEnvelope active = mActiveSessions.get(AMAP_DRIVE_SESSION_KEY);
+            if (active == null) {
+                return null;
+            }
+            JSONObject merged = active.payloadCopy();
+            try {
+                merged.put("remainMeters", remainDist);
+                merged.put("remainSeconds", remainTime);
+                merged.put("progress", progress);
+            } catch (JSONException ignored) {
+                return null;
+            }
+            // Keep updatedAtMs from CH2 so stale routes still expire if CH2 stops.
+            FeedEnvelope next = active.withMergedPayload(merged, active.lifecycle.updatedAtMs, active.summary)
+                    .withEventSeq(++mLatestSeq);
+            mActiveSessions.put(next.sessionKey, next);
+            appendEventLocked(next);
+            return next;
+        }
+    }
+
+    public FeedEnvelope mergeAmapDriveDelta(JSONObject delta, long nowMs) {
+        if (delta == null || delta.length() == 0) {
+            return null;
+        }
+        synchronized (mLock) {
+            pruneExpiredLocked(nowMs);
+            FeedEnvelope active = mActiveSessions.get(AMAP_DRIVE_SESSION_KEY);
+            if (active == null) {
+                return null;
+            }
+            JSONObject merged = active.payloadCopy();
+            if (delta.optBoolean("resetDrive", false)) {
+                for (String field : DRIVE_DELTA_FIELDS) {
+                    merged.remove(field);
+                }
+            } else {
+                for (String field : DRIVE_DELTA_FIELDS) {
+                    if (delta.has(field) && !delta.isNull(field)) {
+                        try {
+                            merged.put(field, delta.opt(field));
+                        } catch (JSONException ignored) {
+                        }
+                    }
+                }
+            }
+            // Keep updatedAtMs from CH2 so lane/signal deltas cannot keep a stopped route alive forever.
+            FeedEnvelope next = active.withMergedPayload(merged, active.lifecycle.updatedAtMs, active.summary)
+                    .withEventSeq(++mLatestSeq);
+            mActiveSessions.put(next.sessionKey, next);
+            appendEventLocked(next);
+            return next;
+        }
+    }
+
     public FeedEnvelope clearAll(long nowMs) {
         synchronized (mLock) {
             mActiveSessions.clear();
             mNotifIdIndex.clear();
             mEntityIdIndex.clear();
             mCh2IntentIndex.clear();
+            clearDriveMetricsLocked();
             FeedEnvelope clear = new FeedEnvelope(
                     FeedProtocolV1.PROTOCOL_VERSION,
                     ++mLatestSeq,
@@ -351,6 +462,9 @@ public final class FeedSessionRegistry {
 
     private FeedEnvelope removeSessionLocked(String sessionKey, FeedEnvelope providedRemoval,
                                              long nowMs, String reason) {
+        if (AMAP_DRIVE_SESSION_KEY.equals(sessionKey)) {
+            clearDriveMetricsLocked();
+        }
         FeedEnvelope existing = mActiveSessions.remove(sessionKey);
         if (existing != null) {
             unindexLocked(existing);
@@ -365,6 +479,51 @@ public final class FeedSessionRegistry {
             return ev;
         }
         return null;
+    }
+
+    private void clearDriveMetricsLocked() {
+        mDriveRemainMeters = -1;
+        mDriveRemainSeconds = -1;
+        mDriveProgress = -1;
+        mDriveMetricsAtMs = 0L;
+    }
+
+    private FeedEnvelope enrichDriveUpsertLocked(FeedEnvelope envelope, FeedEnvelope prev, long nowMs) {
+        JSONObject merged = envelope.payloadCopy();
+        boolean changed = false;
+        if (merged.optInt("remainMeters", -1) < 0
+                && mDriveMetricsAtMs > 0L
+                && nowMs - mDriveMetricsAtMs <= DRIVE_METRICS_TTL_MS
+                && mDriveRemainMeters >= 0) {
+            try {
+                merged.put("remainMeters", mDriveRemainMeters);
+                merged.put("remainSeconds", mDriveRemainSeconds);
+                merged.put("progress", mDriveProgress);
+                changed = true;
+            } catch (JSONException ignored) {
+            }
+        }
+        if (prev != null && prev.payload != null) {
+            if (!merged.optBoolean("isNavigationIconChanged", false)
+                    && !merged.has("iconType") && prev.payload.has("iconType")) {
+                try {
+                    merged.put("iconType", prev.payload.opt("iconType"));
+                    changed = true;
+                } catch (JSONException ignored) {
+                }
+            }
+            String curTitle = FeedEnvelope.optStr(merged, "title", "");
+            String prevTitle = FeedEnvelope.optStr(prev.payload, "title", "");
+            if (!merged.has("directionCount") && prev.payload.has("directionCount")
+                    && !curTitle.isEmpty() && curTitle.equals(prevTitle)) {
+                try {
+                    merged.put("directionCount", prev.payload.opt("directionCount"));
+                    changed = true;
+                } catch (JSONException ignored) {
+                }
+            }
+        }
+        return changed ? envelope.withMergedPayload(merged, envelope.lifecycle.updatedAtMs, envelope.summary) : envelope;
     }
 
     private int pruneExpiredLocked(long nowMs) {

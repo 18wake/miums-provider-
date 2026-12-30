@@ -284,7 +284,25 @@ public final class FeedEnvelope {
                 nextLifecycle, dedupHint, payload, assets, summary);
     }
 
+    public FeedEnvelope withMergedPayload(JSONObject mergedPayload, long updatedAtMs, String newSummary) {
+        Lifecycle nextLifecycle = new Lifecycle(
+                lifecycle.state,
+                lifecycle.sequence,
+                lifecycle.postTimeMs,
+                updatedAtMs > 0L ? updatedAtMs : lifecycle.updatedAtMs,
+                lifecycle.ttlMs
+        );
+        String nextSum = (newSummary != null && !newSummary.isEmpty()) ? newSummary : summary;
+        return new FeedEnvelope(protocolVersion, eventSeq, eventType, sourceChannel, hostPkg,
+                effectivePkg, sessionKey, idStrategy, templateType, serviceIdHint,
+                nextLifecycle, dedupHint, mergedPayload, assets, nextSum);
+    }
+
     public FeedEnvelope asRemoved(long nowMs, String reason) {
+        return asRemoved(nowMs, reason, false);
+    }
+
+    public FeedEnvelope asRemoved(long nowMs, String reason, boolean arrived) {
         Lifecycle nextLifecycle = new Lifecycle(
                 FeedProtocolV1.STATE_CANCELLED,
                 lifecycle.sequence,
@@ -296,6 +314,13 @@ public final class FeedEnvelope {
         try {
             if (reason != null && !reason.isEmpty()) {
                 nextPayload.put("reason", reason);
+            }
+            String navMode = optStr(payload, "navMode", "");
+            if (!navMode.isEmpty()) {
+                nextPayload.put("navMode", navMode);
+            }
+            if (arrived) {
+                nextPayload.put("arrived", true);
             }
         } catch (JSONException ignored) {
         }

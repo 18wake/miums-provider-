@@ -72,7 +72,8 @@ public final class LiveFeedProvider extends ContentProvider {
                     FeedProtocolV1.CH_CH2_INTENT,
                     FeedProtocolV1.CH_CH4_SHARED,
                     FeedProtocolV1.CH_CH6_MIPUSH,
-                    FeedProtocolV1.CH_CH6_LOCAL_FOCUS
+                    FeedProtocolV1.CH_CH6_LOCAL_FOCUS,
+                    FeedProtocolV1.CH_AMAP_HOOK
             });
             out.putLong("currentSeq", mgr.currentSeq());
             out.putInt("activeCount", mgr.activeCount());
@@ -180,6 +181,14 @@ public final class LiveFeedProvider extends ContentProvider {
         int uid = Binder.getCallingUid();
         if (uid == Process.myUid() || uid == 0 || uid == 2000) {
             return;
+        }
+        try {
+            String cp = getCallingPackage();
+            if (FeedProtocolV1.CONSUMER_HEALTH_PKG.equals(cp)
+                    || FeedProtocolV1.CONSUMER_OHEALTH_BRIDGE_PKG.equals(cp)) {
+                return;
+            }
+        } catch (Throwable ignored) {
         }
         try {
             PackageManager pm = ctx.getPackageManager();

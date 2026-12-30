@@ -29,6 +29,7 @@ public final class ControlProvider extends ContentProvider {
     public static final String METHOD_REPORT_EVENT = "reportHookEvent";
     public static final String METHOD_REPORT_OPUSH_EVENT = "reportOpushEvent";
     public static final String METHOD_REPORT_MIPUSH_EVENT = "reportMipushEvent";
+    public static final String METHOD_REPORT_AMAP_FEED = "reportAmapFeed";
 
     @Override
     public boolean onCreate() {
@@ -135,7 +136,26 @@ public final class ControlProvider extends ContentProvider {
         if (METHOD_PING.equals(safeMethod)) {
             Bundle out = new Bundle();
             out.putBoolean("ok", true);
-            out.putString("version", "0.3.2");
+            out.putString("version", "0.3.3");
+            return out;
+        }
+        if (METHOD_REPORT_AMAP_FEED.equals(safeMethod)) {
+            if (!isSelf && !RegistryStore.AMAP_PKG.equals(callerPkg)) {
+                return deny("amap_only");
+            }
+            if (extras != null) {
+                try {
+                    FeedManager.get(ctx).ingestAmapHookFeed(
+                            extras.getString("action", ""),
+                            extras.getInt("bizType", 0),
+                            extras.getInt("dataType", -1),
+                            extras.getString("dataJson", "")
+                    );
+                } catch (Throwable ignored) {
+                }
+            }
+            Bundle out = new Bundle();
+            out.putBoolean("ok", true);
             return out;
         }
         if (METHOD_REPORT_EVENT.equals(safeMethod)) {
