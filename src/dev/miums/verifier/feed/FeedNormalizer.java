@@ -1278,11 +1278,14 @@ public final class FeedNormalizer {
                     optStr(card, "remainTimeText"), optStr(card, "arriveTime"));
 
             StringBuilder plan = new StringBuilder();
+            StringBuilder planColors = new StringBuilder();
+            boolean anyColor = false;
             JSONArray stages = card.optJSONArray("planData");
             if (stages != null) {
                 for (int i = 0; i < stages.length() && i < 12; i++) {
                     if (i > 0) {
                         plan.append('|');
+                        planColors.append('|');
                     }
                     JSONObject stage = stages.optJSONObject(i);
                     if (stage == null) {
@@ -1296,9 +1299,15 @@ public final class FeedNormalizer {
                         stageText = suffix;
                     }
                     plan.append(stageText);
+                    String stageColor = extractPlanStageColor(stage);
+                    if (!stageColor.isEmpty()) {
+                        planColors.append(stageColor);
+                        anyColor = true;
+                    }
                 }
             }
             String transitNodes = plan.length() > 640 ? "" : plan.toString();
+            String transitColors = (anyColor && planColors.length() <= 256) ? planColors.toString() : "";
             JSONObject location = optJsonObj(card, "location");
             int transitIndex = location == null ? -1 : location.optInt("index", -1);
             boolean riding = isTransitRiding(transitNodes, transitIndex);
@@ -1418,6 +1427,7 @@ public final class FeedNormalizer {
                 if (!transitNodes.isEmpty()) {
                     payload.put("transitNodes", transitNodes);
                 }
+                putIfNotEmpty(payload, "transitColors", transitColors);
                 payload.put("transitIndex", transitIndex);
                 if (remainStations >= 0) {
                     payload.put("remainStations", remainStations);
@@ -2090,5 +2100,63 @@ public final class FeedNormalizer {
             return s == null ? "" : s;
         }
         return s.substring(0, max) + "...";
+    }
+
+    private static final String[] PLAN_COLOR_KEYS = {"color", "bgColor", "borderColor", "lineColor"};
+
+    static String normalizeChromaticHexColor(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String s = raw.trim();
+        if (s.isEmpty() || s.startsWith("@")) {
+            return "";
+        }
+        if (s.startsWith("#")) {
+            s = s.substring(1);
+        }
+        if (s.length() == 8) {
+            if (s.substring(0, 2).equalsIgnoreCase("00")) {
+                return "";
+            }
+            s = s.substring(2);
+        }
+        if (s.length() != 6) {
+            return "";
+        }
+        for (int i = 0; i < 6; i++) {
+            char c = s.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex) {
+                return "";
+            }
+        }
+        String upper = s.toUpperCase(Locale.US);
+        int r = Integer.parseInt(upper.substring(0, 2), 16);
+        int g = Integer.parseInt(upper.substring(2, 4), 16);
+        int b = Integer.parseInt(upper.substring(4, 6), 16);
+        if (r >= 0xF0 && g >= 0xF0 && b >= 0xF0) {
+            return "";
+        }
+        if (r <= 0x10 && g <= 0x10 && b <= 0x10) {
+            return "";
+        }
+        return "#" + upper;
+    }
+
+    static String extractPlanStageColor(JSONObject stage) {
+        if (stage == null) {
+            return "";
+        }
+        for (String key : PLAN_COLOR_KEYS) {
+            Object value = stage.opt(key);
+            if (value instanceof String) {
+                String normalized = normalizeChromaticHexColor((String) value);
+                if (!normalized.isEmpty()) {
+                    return normalized;
+                }
+            }
+        }
+        return "";
     }
 }

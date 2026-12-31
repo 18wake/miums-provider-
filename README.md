@@ -1,10 +1,14 @@
 # MiUmsProvider / MiUmsVerifier
 
+[![GitHub Stars](https://img.shields.io/github/stars/18wake/miums-provider-?style=flat-square&logo=github&label=Stars&color=F59E0B)](https://github.com/18wake/miums-provider-/stargazers)
+[![GitHub Total Downloads](https://img.shields.io/github/downloads/18wake/miums-provider-/total?style=flat-square&logo=github&label=Downloads&color=5B7CFA)](https://github.com/18wake/miums-provider-/releases)
+[![GitHub Latest Release](https://img.shields.io/github/v/release/18wake/miums-provider-?style=flat-square&logo=github&label=Release&color=10B981)](https://github.com/18wake/miums-provider-/releases/latest)
+
 面向非 ColorOS 系统（如 Xiaomi HyperOS / 类原生 ROM）的 **OPPO 流体云 / Pantanal UMS 注册与回调机制调研汇总**，以及独立验证工具 **`MiUmsVerifier` (`dev.miums.verifier`)** 完整源码。
 
 本项目独立于 `18wake/OHealthBridge`，用于在合入主工程前完成多通道协议逆向验证、双模 LSPosed / DexKit 动态适配与脱敏日志诊断。
 
-- **当前验证器版本**：`v0.3.2`（`versionCode=9`）
+- **当前验证器版本**：`v0.3.5`（`versionCode=12`）
 - **包名**：`dev.miums.verifier`
 - **构建方式**：独立 Bash + `aapt` + `javac`（Java 8）+ `d8`（`--min-api 26`）+ `zipalign` + `apksigner`（无 Gradle、无 AndroidX）
 - **Xposed 框架要求**：libxposed API `101` / `102`（`staticScope=true`），强制使用 **DexKit 2.3.1** 动态定位宿主方法，所有 Hook 开关默认 `false`（**Zero-Hook Standby** 零 Hook 待机模式）
@@ -31,9 +35,9 @@
 
 ```text
 .
-├── AndroidManifest.xml          # dev.miums.verifier v0.3.2 (versionCode=9)
+├── AndroidManifest.xml          # dev.miums.verifier v0.3.5 (versionCode=12)
 ├── build.sh                     # 独立构建脚本（自动拉取并校验 DexKit 2.3.1 与 FlatBuffers 23.5.26）
-├── CHANGELOG.md                 # v0.1.0 ~ v0.3.2 变更记录
+├── CHANGELOG.md                 # v0.1.0 ~ v0.3.5 变更记录
 ├── META-INF/
 │   ├── DexKit-LICENSE.txt       # DexKit 开源许可证
 │   ├── FlatBuffers-LICENSE.txt  # FlatBuffers 开源许可证

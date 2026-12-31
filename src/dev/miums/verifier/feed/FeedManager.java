@@ -362,6 +362,16 @@ public final class FeedManager {
         }
     }
 
+    public List<FeedEnvelope> handlePackageForceStopped(String pkg, String reason) {
+        long now = System.currentTimeMillis();
+        List<FeedEnvelope> removed = mRegistry.removeByPackage(pkg, reason, now);
+        if (!removed.isEmpty()) {
+            FeedEnvelope last = removed.get(removed.size() - 1);
+            onMutated(FeedProtocolV1.EVENT_REMOVE, last.sourceChannel, last.eventSeq);
+        }
+        return removed;
+    }
+
     public void clearAll() {
         long now = System.currentTimeMillis();
         FeedEnvelope clear = mRegistry.clearAll(now);

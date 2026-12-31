@@ -4,6 +4,18 @@
 
 ---
 
+## v0.3.5 (`versionCode=12`)
+
+### 修复与改进
+- **修复强停高德地图后不撤卡**：`VerifierApp` 动态监听 `ACTION_PACKAGE_RESTARTED`（`package:com.autonavi.minimap`），触发 `FeedManager.handlePackageForceStopped` 与 `FeedSessionRegistry.removeByPackage`，立即清空高德全部活跃会话、驾车指标与下一站缓存并广播 `REMOVE` 通知消费端撤卡，同时保留淘宝等其他应用活跃会话。
+- **支持高德地铁多线路换乘分色**：`FeedNormalizer.normalizeAmapTransit103` 从 `planData` 提取并与 `transitNodes` 下标对齐每段线路色值（`transitColors`）透传至消费端，配合 `OHealthBridge v2.107.5` 实现手表端多线路换乘分色与三节点滑动窗口进度条。
+- **版本同步**：`AndroidManifest.xml`（`versionCode=12`, `versionName=0.3.5`）与 `ControlProvider.METHOD_PING` 同步为 `0.3.5`。
+
+### 测试状态
+- 纯 Java 8 检查、主机 JVM 联调（`TestFeedProtocolV1`、`TestOHealthFeedConsumer`、`TestAlignmentV2`）、构建与同证书签名校验（证书 SHA-256 `38ed017df68875d20b4cdaf309c033722f5d298a2b16269cbdbc7fc2f4cf67d7`）全部通过，并已与 `OHealthBridge v2.107.5` 完成真机覆盖安装实测通过。
+
+---
+
 ## v0.3.4 (`versionCode=11`)
 
 ### 修复与改进

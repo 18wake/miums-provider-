@@ -287,6 +287,35 @@ public final class FeedSessionRegistry {
         }
     }
 
+    public List<FeedEnvelope> removeByPackage(String effectivePkg, String reason, long nowMs) {
+        if (effectivePkg == null || effectivePkg.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        String pkg = effectivePkg.trim();
+        synchronized (mLock) {
+            pruneExpiredLocked(nowMs);
+            List<String> targets = new ArrayList<>();
+            for (Map.Entry<String, FeedEnvelope> entry : mActiveSessions.entrySet()) {
+                FeedEnvelope env = entry.getValue();
+                if (env != null && pkg.equals(env.effectivePkg)) {
+                    targets.add(entry.getKey());
+                }
+            }
+            if ("com.autonavi.minimap".equals(pkg)) {
+                clearDriveMetricsLocked();
+                clearTransitNextStationLocked();
+            }
+            List<FeedEnvelope> removed = new ArrayList<>();
+            for (String key : targets) {
+                FeedEnvelope ev = removeSessionLocked(key, null, nowMs, reason);
+                if (ev != null) {
+                    removed.add(ev);
+                }
+            }
+            return removed;
+        }
+    }
+
     private List<FeedEnvelope> removeByPrefixLocked(String sessionKeyPrefix, String reason, long nowMs) {
         List<String> targets = new ArrayList<>();
         for (String key : mActiveSessions.keySet()) {
